@@ -29,14 +29,15 @@ as an ESPHome device, with no YAML and no add-on.
 | ✅ | Echo Show 5 2nd gen (2021)   | C76N8S | [`cronos`](devices/cronos/README.md)     | micro-USB, no soldering; as checkers |
 | ✅ | Echo Show 8 2nd gen (2021)   | A8H3N2 | [`athena`](devices/athena/README.md)     | micro-USB, no soldering (a serial-port unlock); the ring as a band on screen |
 | ✅ | Echo Input (2018)            | C1125P | [`cupcake`](devices/cupcake/README.md)   | micro-USB, no soldering; no speaker (jack or Bluetooth), one LED |
-| 🚧 | Echo Dot 5th gen (2022)      | C2N6L4 | [`cannoli`](devices/cannoli/README.md)   | open the case, solder USB to test pads; `firebreak unlock --device cannoli --overlay` roots it with this port on it, nothing to build — not yet run on a Dot in that shape |
-| 🚧 | Echo Dot 4th gen (2020)      | B7W64E | [`brownie`](devices/brownie/README.md)   | as the Echo Dot 5: test pads, `firebreak unlock --device brownie --overlay`; the port runs on one Echo Dot 4, put there by that command from stock and set up from a phone into Home Assistant; voice not tried there yet |
-| 🚧 | Echo 4th gen (2020)          | L4S3RE | [`laser`](devices/laser/README.md)       | open the case, solder USB to test pads; manual install only, no guided setup yet; Thread and Zigbee radio |
+| 🚧 | Echo Dot 5th gen (2022)      | C2N6L4 | [`cannoli`](devices/cannoli/README.md)   | open the case, solder USB to test pads; `firebreak unlock --device cannoli --overlay` roots it with this port on it, nothing to build; the guided setup (`scripts/setup.sh cannoli`) is new and has not run on a real Dot yet |
+| 🚧 | Echo Dot 5th gen with clock (2022) | C4E8S3 | [`cheesecake`](devices/cheesecake/README.md) | as the Echo Dot 5: the same pads, `firebreak unlock --device cheesecake --overlay`; the port runs on three clock Dots, its LED time display mapped dot by dot and drawn by the daemon (the time, timers, the `clock_show` action — Home Assistant entities and an action); the guided setup (`scripts/setup.sh cheesecake`) is new and has not run on a real one yet |
+| ✅ | Echo Dot 4th gen (2020)      | B7W64E | [`brownie`](devices/brownie/README.md)   | open the case, solder USB to test pads; the guided setup runs `firebreak unlock --device brownie --overlay`, which roots it with this port on it, nothing to build |
+| ✅ | Echo 4th gen (2020)          | L4S3RE | [`laser`](devices/laser/README.md)       | open the case, solder USB to test pads; as the Echo Dot 5: `firebreak unlock --device laser --overlay`, nothing to build; the port runs on at least three Echo 4s — on the first put there by the route gamer-firebreak had before, and rooted again by this route with the layer on 2026-12-17, from which the port ran and reached Home Assistant; the guided setup (`scripts/setup.sh laser`) has put it on two more, the second without help, and voice, sound and the buttons work from the layer; Thread and Zigbee radio |
 
 Each model needs exactly the firmware its page names (`donut`: Fire OS 6574.1 only). A Dot 3 from 2019–2020 (C78MP8) or
 with a clock (36EBT3) is another model, and not supported. Every other Echo, and which are being worked on:
 [all models](devices/MODELS.md); how to add one: [`devices/`](devices/README.md).
-✅ works, tried on one Echo of that model · 🧪 untested: builds and installs on paper, never run on a device · 🚧 works, but manual install only (no guided setup)
+✅ works, tried on one Echo of that model · 🧪 untested: builds and installs on paper, never run on a device · 🚧 works, but manual install only (no guided setup, or an untried one)
 
 > [!IMPORTANT]
 > **Getting into the Echo is [R0rt1z2](https://github.com/R0rt1z2)'s work, not this project's.** Every model above
@@ -113,12 +114,13 @@ by side to copy settings and wake words between them, the log. A press of the ac
 - A **Linux PC**, running Linux on the machine itself (not macOS, not a VM or WSL: the unlock needs direct USB; a live
   USB stick works), with `adb`, `fastboot`, `python3`, `make`, `unzip`, `debugfs` (e2fsprogs), and free disk:
   about 7 GB for an Echo Show (a 16 GB stick), under 1 GB for the others, 5 GB more to build here instead of taking
-  GitHub's build (8 for an Echo Input); an Echo Dot 5 needs nothing built, only gamer-firebreak's cache, under 1 GB
-  ([its page](devices/cannoli/README.md#what-you-need)), and an Echo 4 about 4 GB for laser-os-builder's inputs and
-  image ([its page](devices/laser/README.md#what-you-need)). On a live USB stick
+  GitHub's build (8 for an Echo Input); an Echo Dot 5 (with or without clock) or Dot 4 needs under 1 GB too, for gamer-firebreak's cache
+  ([Dot 5](devices/cannoli/README.md#what-you-need), [with clock](devices/cheesecake/README.md#what-you-need), [Dot 4](devices/brownie/README.md#what-you-need)); an Echo 4 as much, and about 3 GB more for the gigabyte
+  images gamer-firebreak keeps in its cache and for its backup of the Echo's slot A
+  ([its page](devices/laser/README.md#what-you-need)). On a live USB stick
   the session's own disk is RAM: keep the repository on a drive.
   The setup offers to install what is missing. An Echo that is **unlocked already** (by hand, as its XDA thread
-  says) can also be set up from **Windows**: Git Bash (Git for Windows, with its `unzip` and `curl`), `adb`
+  says) can also be set up from **Windows**: Git Bash (Git for Windows, with its `curl`), `adb`
   (platform-tools) and `python3`.
 - **Home Assistant** 2026.8 or later with a working Assist pipeline (speech to text, conversation agent, text to
   speech). Try it in the app first. Older versions cannot give the Echo its encryption key, and then do not set its clock
@@ -137,7 +139,8 @@ scripts/setup.sh
 </picture>
 
 One guided run for every supported model. It does everything itself but the unlock, which you do by hand as the
-model's XDA thread says (it shows you the thread and checks the Echo afterwards), and stops only when you have to act:
+model's XDA thread says (it shows you the thread and checks the Echo afterwards; on the Echo Dot 5, Dot 4 and Echo 4 it runs
+gamer-firebreak instead), and stops only when you have to act:
 download a file (it picks it up from `~/Downloads`), plug a cable or solder, unlock, type the Wi-Fi password. It wipes the
 Echo, so it asks for a typed `yes` first.
 
@@ -149,7 +152,8 @@ Echo, so it asks for a typed `yes` first.
 - **Windows**: run `scripts/setup.sh` in Git Bash, with GitHub's build of a published commit. It takes an Echo
   unlocked already (on adb, in Fire OS or TWRP) and does everything after the unlock. **New to command lines? [An Echo
   from Windows, step by step](docs/WINDOWS.md)**, every command to paste and what each step asks of you.
-- **More Echos**: `--restart` starts over for the next one, `--preset hassmic-settings.conf` gives it the settings
+- **More Echos**: run `scripts/setup.sh` again; after a finished setup it asks whether this is the next Echo and starts
+  over for it (`--restart` does the same without asking). `--preset hassmic-settings.conf` gives it the settings
   exported from another.
 - `--dry-run` shows every command without running one; `--from <step>` skips ahead.
 - **Back up `secrets/update.key`**, made by the setup: it signs your updates and opens adb over Wi-Fi without Home

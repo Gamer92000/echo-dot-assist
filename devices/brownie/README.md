@@ -1,9 +1,9 @@
 # Echo Dot 4th gen, 2020 (`brownie`)
 
 Model B7W64E (the Kids Edition is the same hardware), MediaTek MT8512, Fire OS 6.5.7.5 (`NS6575`/8349),
-`ro.product.device` = `brownie`. **This port runs on one Echo Dot 4**: the command of gamer-firebreak ([Gamer92000's unofficial fork](https://github.com/Gamer92000/gamer-firebreak) of [firebreak](https://github.com/bboe/firebreak)) rooted it from stock
+`ro.product.device` = `brownie`. **This port runs on three Echo Dot 4s**, two of them put there by the guided setup. On the first, the command of gamer-firebreak ([Gamer92000's unofficial fork](https://github.com/Gamer92000/gamer-firebreak) of [firebreak](https://github.com/bboe/firebreak)) rooted it from stock
 with this port's layer in one run, and it was set up from a phone and taken on by Home Assistant and Music
-Assistant. Voice is not tried on a Dot 4 yet. [What a Dot 4 showed](#what-a-dot-4-showed) is on this page. Everything else was
+Assistant. The basic functions have been tried on a Dot 4 and work, voice among them. [What a Dot 4 showed](#what-a-dot-4-showed) is on this page. Everything else was
 worked out from the 8349 firmware: it builds, its stand-in builds are byte-identical to the firmware ones, and Wi-Fi
 motion's module links against the kernel's own CRCs.
 
@@ -33,10 +33,9 @@ page: [the boot chain](#reference-the-boot-chain).
 
 ## Read this first
 
-- **This port and gamer-firebreak's whole route have run on one Echo Dot 4**: `stock`, and then `unlock` with the layer
-  from that stock Dot, in one run. That is one Echo ([what has and what has not][firebreak-guide]), and its run took
-  the recovery from a build on that computer: the recovery's download is not published yet, and a run without that
-  build stops there, before the Echo is touched. Keep the wires on and expect to run a command again; read
+- **This port and gamer-firebreak's whole route have run on three Echo Dot 4s**: on the first by hand, `stock` and then
+  `unlock` with the layer from that stock Dot, in one run; on two by the guided setup
+  ([what has and what has not][firebreak-guide]). Keep the wires on and expect to run a command again; read
   [gamer-firebreak's own guide][firebreak-guide] for the Dot 4 before you start, and where it and this page disagree,
   believe gamer-firebreak.
 - **`TM91`, one of the six USB pads, carries 12 V.** Tape over it before soldering anything else
@@ -55,6 +54,19 @@ page: [the boot chain](#reference-the-boot-chain).
 - A Dot on a build older than 8349 needs **no one-way step**: every Brownie build ships the same bootloader, U-Boot and
   TEE, so gamer-firebreak asks for none, and the install brings the Dot to 8349
   ([details](#a-dot-on-firmware-older-than-8349)).
+
+## The guided setup
+
+`scripts/setup.sh brownie`, on Linux, goes through this page with you: it installs gamer-firebreak and its USB rules,
+takes the newest release's layer or builds one from your checkout, shows the wiring, tries the wires without writing
+anything (`unlock --check`), runs gamer-firebreak (which asks its own questions, as [below](#3-unlock-and-install)),
+then puts the Dot on your Wi-Fi, typed on the PC or given from your phone, and takes your settings. It can be stopped
+and run again at any point, and `--dry-run` shows the steps without doing any.
+
+Two people have installed an Echo Dot 4 with it. Since then its steps have been rebuilt on the ones it shares with the
+[Echo Dot 5](../cannoli/README.md#the-guided-setup): the command that unlocks is the same, but fetching the layer,
+building one of your own and typing the Wi-Fi on the PC have not run on a real Dot 4 in their present form. On
+Windows, gamer-firebreak is run by hand; the setup can then be run for the settings.
 
 ## What you need
 
@@ -112,6 +124,8 @@ if it is missing or is not a layer.
   <img src="../../docs/img/brownie-pads-light.svg" alt="Wiring diagram, the board as printed: between the two screws, six round gold pads in two columns of three, the amplifier chip AR1 below and to their left, the large pads TM8 and TM33 above it. The labels TM92, TM49, TM48 are printed right of the right column, TM91 and TM80 above the left one, TM13 below it. GND on TM92, the top pad of the right column (the only pad of that column without a dark ring around it); D− on TM49 below it; D+ on TM48, the bottom pad. The three pads are coloured as the USB wires they take; the +5 V wire stays unconnected.">
 </picture>
 
+**Unplug the Dot's power cable first, and leave it out while you solder.**
+
 Peel the rubber foot off the base (a spudger helps start it) and undo the screws under it to reach the board.
 The Dot 4's USB comes out on test pads, as the Dot 5's does: **ground, D− and D+**. Hold the board as the diagram
 draws it, its printing upright: between the two screws, up and right of the amplifier chip (`AR1`, 28 pins), there
@@ -122,14 +136,18 @@ one of its three pads, carries 12 V. Tape over it before you solder anything.** 
 
 | Pad | Where | USB wire |
 |---|---|---|
-| GND | `TM92`, the top pad of the right column | black (or shield) |
+| GND | `TM92`, the top pad of the right column, or a metal shield (below) | black (or shield) |
 | D− | `TM49`, the middle pad of the right column | white |
 | D+ | `TM48`, the bottom pad of the right column | green |
 
 These are the pads an Echo Dot 4 answered on: gamer-firebreak's own listener caught its boot loader through them, and
-that Echo was rooted that way. Leave the cable's +5 V (red) wire unconnected and insulated. Insulate the joints,
-route the wires out under the foot, put the screws back in, stick the foot loosely back on, and plug the USB end
-into the PC.
+that Echo was rooted that way.
+
+Soldering to the GND pad can be hard. Ground does not have to be the pad: tape the cable's ground wire onto a metal
+shield over the chips instead.
+
+Leave the cable's +5 V (red) wire unconnected and insulated. Insulate the joints, route the wires out under the foot,
+put the screws back in, stick the foot loosely back on, and plug the USB end into the PC.
 
 ### 2. Connect the Dot
 
@@ -184,7 +202,8 @@ As on the [Echo Dot 5](../cannoli/README.md#how-the-layer-works): `/system` is a
 port goes into the image while it is made. The layer is the port's own update bundle (every file of it under
 `/system/hassmic`, plus `update.pub`, `VERSION`, and `hassmic.rc` as `/init.hassmic.rc`) and the SELinux chain:
 this model's [`sepolicy.rules`](sepolicy.rules) and hassmic's own, with the mirror script's rules after each.
-`scripts/overlay.py` packs it; it takes the model from the bundle's `device.conf` (`PRODUCT=brownie`, `LAYER=1`).
+`scripts/overlay.py` packs it; it takes the model from the bundle's `device.conf` (`PRODUCT=brownie`, `LAYER=1`)
+and the Fire OS build the layer names from its `FIRMWARE_FILE`, 8349, as [on the Dot 5](../cannoli/README.md#how-the-layer-works).
 The Dot 4's `system` volume has room for it: [the sizes](#the-image-does-not-fit-its-volume).
 
 **The update key.** The released layer carries the project's release key's public half, the key
@@ -206,9 +225,12 @@ computer it runs on. Take a layer from a release you trust, as you take the bund
 ## After the install
 
 The Echo boots into this port on rooted stock Fire OS: Amazon's system apart from root adb over USB, no updates,
-and `/system/hassmic` holding the port. The guided setup does not cover brownie: `scripts/setup.sh` stops with a
-pointer to this README. Set the Dot up from your phone as the other models' pages say: an Echo Dot 4 was set up that
-way, joined Wi-Fi and was taken on by Home Assistant.
+and `/system/hassmic` holding the port. Put the Dot on your Wi-Fi
+[from your phone](../../docs/wiki/Setting-up-from-a-phone.md) (the guided setup has done that by now), then add it in
+Home Assistant.
+
+**Keep `~/.android/adbkey`.** The rooted Dot takes adb over USB from the PC that rooted it and no other
+([gamer-firebreak's guide][firebreak-guide]).
 
 **Volume Up, held from before the power goes on, enters the recovery in slot B.** The rooted boot loader
 gamer-firebreak writes to the Dot carries a button hook, and it has started TWRP on an Echo Dot 4 that way. TWRP has no
@@ -221,11 +243,12 @@ offers what that channel has, signed with the release key. A pushed update has t
 ([above](#how-the-layer-works)):
 
 ```sh
-DEVICE=brownie scripts/ota-push.sh <echo-ip>
+DEVICE=brownie STUBS=1 scripts/ota-push.sh <echo-ip>
 ```
 
 The DEVICE matters; the default is another model. On a commit GitHub has built, nothing compiles; on your own
-unpublished commits it builds locally and needs the same `NDK` and `STUBS=1` as any build here.
+unpublished commits, or with the NDK in `toolchain/`, it builds locally: `STUBS=1` spares that build the unpacked
+firmware.
 
 ## Going back to stock
 
@@ -250,8 +273,9 @@ Dot 4 that gamer-firebreak's route ran on came on 8149; its TEE volumes, left as
 ### The layer is refused
 
 gamer-firebreak stops before it touches the Echo, naming the file: *not a ZIP archive* (the download did not finish or
-is not the layer), *no overlay.json*, or *the layer is not one gamer-firebreak can read*. Download it again from
-[the releases][releases]. A layer of another model (`hassmic-cannoli-overlay.zip`) carries the Dot 5's files and
+is not the layer), *no overlay.json*, or *the layer is not one gamer-firebreak can read*, which a layer is that *names
+no Fire OS build*: one packed before its manifest named the build it was made for, so take a newer release's. Download
+it again from [the releases][releases]. A layer of another model (`hassmic-cannoli-overlay.zip`) carries the Dot 5's files and
 rules: take the one named `brownie`. A layer that is read but does not fit the image, *the image already has …*
 for a file of the stock image it would replace, is one made for another image or another gamer-firebreak: use the layer
 of the release you took the rest from.
@@ -284,8 +308,8 @@ Volume Up started brings up rooted Fire OS.
 ## How the port runs
 
 Read from the firmware. [What a Dot 4 showed](#what-a-dot-4-showed) lists what one Echo gave for the parts and
-the paths named here, and what the port did at its first boot and its setup there; the rest of its behaviour is
-untried on a Dot 4:
+the paths named here, and what the port did at its first boot and its setup there. The basic functions have been
+tried since and work; what is still open is the last point:
 
 - Stock kernel (4.9.77+), Amazon's mixer, Pryon wake word engine and DSP firmware. `INSTALL=cannoli-ubi`:
   `/system` gets the Dot 5's writable OverlayFS on `/data`, mounted early in boot by [`prepare.sh`](prepare.sh)
@@ -299,10 +323,9 @@ untried on a Dot 4:
   CRCs (`kconfig`, `Module.symvers`, read out of the boot image).
 - The light ring live: each LED's colour file of whichever of the three drivers is there, at stock's brightness
   for that driver (`led_mute_ring_config.json` has a table per driver).
-- Open: voice on a Dot (the wake word, echo cancellation in a room, a reply); the buttons and the mute switch in
-  use; the live ring; Wi-Fi motion; push updates, adb over Wi-Fi and the rollback; phone calls and Bluetooth audio;
-  the volume curve on a MAX98396 board (`board_vol_brownie` was measured on one unit, its amplifier not written down), the speaker gain's ceiling,
-  guided setup.
+- Open: the wake word from across a room and over loud music; the live ring by eye; Wi-Fi motion; push updates, adb over Wi-Fi and the rollback; phone calls and Bluetooth audio;
+  the volume curve on a MAX98396 board (`board_vol_brownie` was measured on a TAS5805M unit), the speaker gain's
+  ceiling; the guided setup's present form.
 
 ## What a Dot 4 showed
 
@@ -333,7 +356,7 @@ What has run on that Echo, and what has not:
 
 - **gamer-firebreak's whole route and `stock`, through its commands.** `stock` brought the Echo back to Amazon's 8349, and
   `unlock --overlay` from that stock Echo rooted it again with the port on it, in one run. The recovery came from
-  gamer-firebreak's cache, a build on that computer, not from its download, which is not published yet. Then the port was
+  gamer-firebreak's cache, a build on that computer, not from its download, which was not published then. Then the port was
   set up from a phone, taken on by Home Assistant and paired with Music Assistant.
 - **gamer-firebreak's command, with this port's layer, from TWRP.** Started with Volume Up held, the Echo in TWRP, the
   command found the backup the earlier run had made and validated it; the policy tool patched the policy in
@@ -347,8 +370,9 @@ What has run on that Echo, and what has not:
   every changed file of it back; slot A was written and read back; and the Echo booted rooted Fire OS.
 - **The button hook of the rooted boot loader.** With Volume Up held from before power-on the Echo started TWRP,
   whose ring filled in TWRP's orange; with the button up, rooted Fire OS; and out of that TWRP, rooted Fire OS again.
-- **Not yet:** the recovery's download; this port heard to speak, and its buttons, live ring, Wi-Fi motion, updates
-  and rollback in use; and any Echo Dot 4 but that one.
+- **Not on that Echo at the time:** the recovery's download; this port heard to speak, and its buttons, live ring,
+  Wi-Fi motion, updates and rollback in use. The basic functions have been tried since; what is still open is under
+  [How the port runs](#how-the-port-runs).
 
 ## Reference: the boot chain
 

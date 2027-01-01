@@ -24,7 +24,8 @@ wake words themselves (which one, which engine, which language) are on [Wake wor
 3. **Home Assistant decides when you have finished**: when it hears a pause. The ring shows that the Echo is
    thinking.
 4. **The reply plays** as soon as its first words are ready: the Echo does not wait for the whole reply to be
-   spoken by text-to-speech first.
+   spoken by text-to-speech first. To interrupt, say the wake word and go straight on with your next request.
+   The Echo stops the reply and listens.
 
 A few things the Echo does on the way, so you know what you see and hear:
 
@@ -51,13 +52,16 @@ or with the "Wake sound" select in Home Assistant.
 
 | Choice | What you hear |
 |---|---|
-| **On** (default) | The tone after every wake word. |
-| **Automatic** | No tone if you go straight on. If you pause after the wake word, the tone plays about a second later, and the Echo keeps listening. |
+| **On** | The tone after every wake word. |
+| **Automatic** (default) | No tone if you go straight on. If you pause after the wake word, the tone plays about a second later, and the Echo keeps listening. |
 | **Off** | No tone. Your own sound (see [Sounds](Sounds.md)) is kept for when you switch it on again. |
+
+An Echo set up before 31 December 2026 keeps what it had, which is On unless you changed it.
 
 **Why Automatic?** The tone plays while you may already be talking. Amazon's echo canceller (the part that takes the
 Echo's own sound out of its microphones) removes most of it from what Home Assistant hears, but not all: what is left is about as loud as a quiet voice, enough to drown a short
-command like "lights off". With Automatic there is no tone when you go straight on, so there is nothing to drown it.
+command like "lights off". And if you pause, what is left of the tone can sound like speech to Home Assistant, which
+then takes the quiet after it for the end of your request. With Automatic there is no tone when you go straight on, so there is nothing to drown it.
 
 How Automatic decides:
 
@@ -72,8 +76,9 @@ How Automatic decides:
   from.
 - With Home Assistant's own wake word engine, the second starts when Home Assistant reports the wake word.
 
-The log says each time what it did: `wake sound: speech followed the wake word, none` or
-`wake sound: nothing said within 1000 ms of the wake word, played`.
+With **Requests and wake words in detail** on (System page, **What the log keeps**), the log says each time what it
+did: `wake sound: speech followed the wake word, none` or `wake sound: nothing said within 1000 ms of the wake word,
+played`.
 
 ### Wake sound removal
 
@@ -83,7 +88,8 @@ pitches, then sends everything at once.
 
 - The first second of what you said reaches Home Assistant about a second late.
 - If you speak much louder than the tone, it changes nothing.
-- The log says what it found each time (`wake sound removal: ...`).
+- The log says when it found nothing (`wake sound removal: ...`); with **Requests and wake words in detail** on, also
+  what it found each time.
 
 Automatic is the simpler choice; try removal if you want the tone every time.
 
@@ -120,22 +126,36 @@ With this setting on, the Echo sends the whole sentence from just before the wak
 it still ends quietly. It has no effect when Home Assistant listens for the wake word itself (the "Home Assistant"
 wake word engine).
 
-The log says `wake: the wake word sent too, from -670 ms relative to its end`.
+**A pause after the wake word is fine**, with **Wake sound** on Automatic or Off. Home Assistant hears the wake word as
+you starting to speak, and would take a pause after "Alexa" for the end of your request. So the Echo plays that pause
+faster, down to about half a second. It is sure of the quiet before it leaves any out, and your words, and what is just
+before and after them, go as you said them. With Wake sound on On, the tone plays in the pause and the pause stays as
+it was. When you speak in one breath, nothing changes.
+
+With **Requests and wake words in detail** on (System page, **What the log keeps**), the log says `wake: the wake
+word sent too, from -670 ms relative to its end`, and after a pause `wake word in the request: the pause after it shortened
+by 670 ms`.
 
 ### When Home Assistant checks the wake word itself
 
 Nothing to set. From Home Assistant 2026.12, with its next-generation voice preview switched on and a wake word its
 Voice support app can check, Home Assistant asks the Echo for the wake word's audio as well. The Echo then sends the
-word with up to 100 ms of available audio before it and tells Home Assistant how many bytes to skip. Home Assistant
-checks the word, leaves it out of speech-to-text, and gets your command as usual.
+request with up to 100 ms of available audio before the wake word, as soon as it hears the word, and tells Home Assistant how much of it came
+before the moment it heard it. Home Assistant checks the word, finds where it ends, leaves it out of speech-to-text,
+and gets your command as usual.
 
-- The Echo normally looks up to half a second past the detected wake word’s end. If alignment is slow, it can wait
-  up to one more second before estimating the end from the audio level. It buffers the audio during this wait.
+- Where several devices heard the word, Home Assistant answers on the one that heard it best. The Echo starts the
+  request at once so that it is among them: until 18 December 2026 it started up to half a second later, and Home
+  Assistant had already picked another device, often one in another room.
 - If Home Assistant does not accept the word, the Echo stops quietly, as when nothing was said. The "Wake word"
   event (see [Wake word events](In-Home-Assistant.md#wake-word-events)) says `rejected`.
+- If the Voice support app stops while you are speaking, Home Assistant stops asking for the wake word's audio, and
+  the request you are making ends quietly; say it again. Until 20 December 2026 the ring showed listening for half a
+  minute instead, and the next request was lost too.
 - Anything in Home Assistant that listens to the request's audio before speech-to-text (speaker recognition, for
   example) hears the wake word too.
-- The log says `wake: Home Assistant told the first 580 ms are the wake word`.
+- With **Requests and wake words in detail** on, the log says `wake: Home Assistant told the first 580 ms are the
+  wake word, up to its detection`.
 
 ## When a request ends
 
@@ -157,11 +177,14 @@ speech detector helps as well: a kettle or a door as loud as your voice does not
 - **Start with Relaxed.** If you turn away or drop your voice a lot in the middle of a sentence, the request may end
   too soon.
 - A voice as loud as yours counts as yours.
+- If you say the wake word again while the Echo still listens, the request stays open for what you say next.
+  Said softly, this works mostly with Relaxed: the shorter pauses are often over before the word is recognised, and the
+  Echo then starts a new request instead.
 - Home Assistant's own end (its "Finished speaking detection") still applies: a request never runs longer than
   without the setting.
-- The log says `end of request: heard here (talker -41.2 dBFS, ...)` when the Echo ended it, and
-  `not heard here first` with the numbers when Home Assistant was first. If it ends too soon or too late, send those
-  lines along with your report.
+- With **Requests and wake words in detail** on, the log says `end of request: heard here (talker -41.2 dBFS, ...)`
+  when the Echo ended it, and `not heard here first` with the numbers when Home Assistant was first. If it ends too
+  soon or too late, send those lines along with your report.
 
 **When nothing is said** after the wake word, the button or a follow-up question, the ring simply goes dark, as on
 a stock Echo. No error.
@@ -185,12 +208,33 @@ Assistant.
    the button cannot resume it.
 
 **When it works:** Amazon's wake word models listen for "stop" only in the two seconds right after the wake word.
-Say "Alexa, stop" in one go.
+Say "Alexa, stop" in one go, and nothing after it.
 
 - Said with a pause, or with microWakeWord or Home Assistant's wake word (which have no "stop"), a request that is
   just "stop" does the same a moment later, once speech-to-text has written it down.
 - "Alexa, stop the music" said in a quiet room is an ordinary command for Home Assistant.
-- What you say after "stop" still goes to Home Assistant ("Alexa, stop the timer"); a bare "stop" does not.
+- "Alexa, stop the timer" while a timer rings stops the ring. Otherwise what you say after "stop" goes to Home
+  Assistant as a command, and the music plays on.
+
+### Checking that "stop" was said
+
+**Voice › Requests › Check that stop was said alone**, on by default. The models also hear "stop" now and then in
+a command nobody said it in, the German "Alexa" model often ("Alexa, lauter", "Alexa, Licht aus"). Taken for "stop",
+such a command paused the music, or cut a reply and was lost itself. So the Echo checks each "stop" first, by
+itself, without speech-to-text:
+
+- "Stop" is one word: it counts only when your voice ends right after it. If you go on talking, it is a command
+  and goes to Home Assistant. The Echo decides within a second; until then the music stays turned down, as for any
+  request.
+- With the German "Alexa" model the "stop" also has to be a clear one. One the model is unsure of is left to
+  speech-to-text, which stops on a request that is just "stop".
+- A ringing timer stops at once, unchecked.
+
+On test recordings with music the German model paused the music after 3 of 236 commands without "stop" with the
+check (40 without it), and every clear "stop" counted. Switch it off if you would rather have every "stop" count at
+once, false ones included. With **Requests and wake words in detail** on, the log says `stop: the voice ended ...:
+said`, `stop: the voice went on past 750 ms: a request, not a stop`, or `stop: alexa-de-DE scored it ..., under
+0.70: not acted on, the transcript decides`.
 
 ### "Alexa, stop" ends listening
 
@@ -208,7 +252,8 @@ What it costs:
 - Now and then the engine hears "stop" in a short command, and that command is lost (on one Echo: 2 of 354
   requests in a week). Say it again.
 
-The log says `stop: listening ended` or `stop: came during the round, nothing started`.
+With **Requests and wake words in detail** on, the log says `stop: listening ended` or `stop: came during the round,
+nothing started`.
 
 ## When something goes wrong
 
@@ -251,8 +296,15 @@ Others talking keep it open: see [When a request ends](#when-a-request-ends).
 
 ### "Alexa, stop" does not stop
 
-Say it in one breath: Amazon's models listen for "stop" only in the two seconds right after the wake word. More in
+Say it in one breath: Amazon's models listen for "stop" only in the two seconds right after the wake word. Then say
+nothing more for a moment: a voice that goes on after "stop" makes it a command
+([Checking that "stop" was said](#checking-that-stop-was-said)). The log says which it was. More in
 ["Alexa, stop"](#alexa-stop).
+
+### Music pauses on a command without "stop"
+
+The wake word model heard "stop" in it. With [Checking that "stop" was said](#checking-that-stop-was-said) on, the
+log tells why it counted; turn on **Requests and wake words in detail** and send the lines with an issue.
 
 ### The wake word is not heard, or the Echo wakes by itself
 

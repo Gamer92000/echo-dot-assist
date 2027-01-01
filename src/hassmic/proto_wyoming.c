@@ -98,6 +98,14 @@ int wyoming_discard_reply(void)
     return 1;
 }
 
+void wyoming_end_reply(void)
+{
+    if (!reply_open) return;
+    reply_open = 0;
+    reply_stops++;
+    core_tts_end();
+}
+
 static void wait_for_reply(void)
 {
     /* A new reply only waits for discarded clips to reach their last stop. */
@@ -167,23 +175,22 @@ static void voice_event(const struct wy_event *ev)                 /* lock held 
     } else if (!strcmp(t, "audio-start")) {
         long rate = TTS_RATE, ch = 1, width = 2;
         wy_json_int(ev->json, "rate", &rate); wy_json_int(ev->json, "channels", &ch); wy_json_int(ev->json, "width", &width);
-        if (reply_open || width != 2 || rate < 8000 || rate > 48000 || (ch != 1 && ch != 2))
+        /* A duplex agent may answer a new remote detection by starting the next clip without an
+         * audio-stop for the interrupted one. No stop, so no played event or pipeline end for it. */
+        int replace = reply_open && cut_stops > reply_stops && !core_tts_flushing();
+        if ((reply_open && !replace) || width != 2 || rate < 8000 || rate > 48000 || (ch != 1 && ch != 2))
             send_event("error", "{\"code\":\"invalid-audio\",\"text\":\"Unsupported or overlapping audio-start\"}", NULL, 0);
         else if (reply_stops >= WYOMING_MAX_CLIPS)
             send_event("error", "{\"code\":\"audio-queue-full\",\"text\":\"Too many queued audio clips\"}", NULL, 0);
         else if (!core_quitting()) {
             if (core_tts_begin(rate, ch, 0) < 0)
                 send_event("error", "{\"code\":\"audio-queue-full\",\"text\":\"Playback queue full\"}", NULL, 0);
-            else { reply_frame = 2 * ch; reply_open = 1; }
+            else { if (replace) cut_stops--; reply_frame = 2 * ch; reply_open = 1; }
         }
     } else if (!strcmp(t, "audio-chunk")) {
         audio_chunk(ev);
     } else if (!strcmp(t, "audio-stop")) {
-        if (reply_open) {
-            reply_open = 0;
-            reply_stops++;
-            core_tts_end();
-        }
+        wyoming_end_reply();
     } else if (!strcmp(t, "error")) {
         char code[64] = "";
         log_private("server error: %s", ev->json);           /* (its text may quote what was said) */
@@ -200,7 +207,7 @@ static void handle(const struct wy_event *ev, int dual)
     if (!strcmp(t, "ping")) send_event("pong", NULL, NULL, 0);
     else if (!strcmp(t, "describe")) send_info(dual);
     else if (!strcmp(t, "run-satellite")) {
-        fprintf(stderr, "satellite: running\n");
+        LOGT(LOG_NETWORK, "satellite: running\n");
         if (dual) core_wyoming_link(1); else core_link(1, 1);
     } else if (!strcmp(t, "pause-satellite")) {
         if (dual) core_wyoming_link(0); else core_link_pause();
@@ -228,7 +235,7 @@ static void serve_client(int fd, int dual)
     client = fd;
     if (!dual) core_link(1, 0);
     pthread_mutex_unlock(&core_lock);
-    fprintf(stderr, "client connected\n");
+    LOGT(LOG_NETWORK, "client connected\n");
 
     while (wait_readable(fd) && wy_read(&rd, &ev) > 0) handle(&ev, dual);
 
@@ -237,7 +244,7 @@ static void serve_client(int fd, int dual)
     if (dual) core_wyoming_link(0); else core_link(0, 0);
     pthread_mutex_unlock(&core_lock);
     wy_reader_free(&rd);
-    fprintf(stderr, "client disconnected\n");
+    LOGT(LOG_NETWORK, "client disconnected\n");
 }
 
 static void serve(int fd) { serve_client(fd, 0); }

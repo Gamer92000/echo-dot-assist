@@ -43,7 +43,7 @@ Assistant is on the **Music & Bluetooth** page). Its cards:
 | Card | What is in it |
 |---|---|
 | (first card, no title) | **Home app**, **Music on the screen while it plays**, **Light band** |
-| **When idle** | **Screen sleeps after**, **Clock when idle**, and the two motion switches |
+| **When idle** | **Screen sleeps after**, **Clock when idle**, **Date language**, and the two motion switches |
 | **Brightness** (on the Echo Show 8 2nd gen: **Brightness and colour**) | **Adaptive brightness**, **Screen brightness**, **Adaptive brightness adjustment**, and **Adaptive colour** where there is one |
 | **Words and timers** | **Speech on screen**, **Speech stays for**, **Timers on screen** |
 
@@ -64,6 +64,7 @@ The face shows on the Echo's own home screen. Its eyes follow the assistant:
 | green, with **Answer** and **Decline** | a [Drop In](Drop-In.md) call rings |
 | green, with **End** | during a Drop In call |
 | orange | the Echo waits to be added to Home Assistant |
+| red eyes, "No connection to Home Assistant" | Home Assistant is away, with [that light](Light-ring.md#when-home-assistant-is-away) switched on |
 
 Tap the eyes and they smile.
 
@@ -134,8 +135,11 @@ Echo, the Playing tab (the big cover) shows instead, until the music stops.
 ## Clock when idle
 
 **Screen › When idle › Clock when idle**, off by default. A clock for the nightstand: where the screen would go dark,
-it shows the time across the whole screen instead, with the date under it (in the [language you
-speak](Wake-words.md#the-language-you-speak)).
+it shows the time across the whole screen instead, with the date under it.
+
+The date is in the [language you speak](Wake-words.md#the-language-you-speak). To have it in another one, pick it in
+**Screen › When idle › Date language**. That changes the date only, here and in the menu pulled down from the
+top (which shows the date while no music does).
 
 ![The clock when idle: the time in large white digits, and the date below it.](img/screen/clock.png)
 

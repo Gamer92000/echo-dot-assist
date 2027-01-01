@@ -179,6 +179,27 @@ kiosk_stale() {
 HAVE6=; command -v ip6tables > /dev/null && HAVE6=1
 v6off() { for f in /proc/sys/net/ipv6/conf/*/disable_ipv6; do echo 1 > $f || echo "!! IPv6 NOT OFF ($f): take the Echo offline"; done; }
 
+# The kernel's connection tracking helpers off (issue #508).  Where a kernel has them and assigns them by itself (3.18:
+# the Dot 2, the Echo 2; newer ones have that off, or no SIP helper), its SIP helper reads what goes to UDP port 5060.  From a
+# REGISTER it expects calls at the sender's own port, from a message with SDP the audio at that port rounded down to an
+# even one and the next: a phone plugin's two ports, usually 28940 for SIP and 28941 for audio, are such a pair, the two
+# expectations clash and the kernel drops the message (send: EPERM, no rule's counter moves).  So the answer to a call
+# never left the Echo.  None of our rules nor stock's needs a helper, and what one expects comes in as RELATED, past
+# INPUT's DROP.  A connection keeps the helper it began with: after an update, until the next boot.
+# Not part of "wrong": the rules are right without it, and loading them again would not mend a write that fails.
+CT_HELPER=/proc/sys/net/netfilter/nf_conntrack_helper
+helper_said=
+helper_off() {
+    local v=
+    [ -e $CT_HELPER ] || return 0
+    { read -r v < $CT_HELPER; } 2>/dev/null
+    [ "$v" != 0 ] || return 0
+    { echo 0 > $CT_HELPER; } 2>/dev/null
+    v=; { read -r v < $CT_HELPER; } 2>/dev/null
+    if [ "$v" = 0 ]; then echo "connection tracking helpers off"
+    elif [ -z "$helper_said" ]; then helper_said=1; echo "!! connection tracking helpers NOT OFF ($CT_HELPER): a phone plugin's calls may fail"; fi
+}
+
 # DNS servers from DHCP (dhcp.<iface>.dnsN) and the system's own (net.dnsN), one per line, sorted, without a scope.
 # Android 7.1 writes net.dnsN with Java's getHostAddress, which names the interface of a link-local IPv6 resolver the
 # router announces ("fe80::1%wlan0"); ip6tables lists no scope (it refuses the rule, or loads it as fe80::1), so the
@@ -534,7 +555,7 @@ if [ -n "$OTA_ONLY" ]; then
     exit 0
 fi
 
-[ "$1" = services ] || { adb_gate; apply; }
+[ "$1" = services ] || { helper_off; adb_gate; apply; }
 # Everything that phones home.  mixer, shmd, ledcontroller, acebuttond, netmgrd, wifisvc stay.
 # perfmonitord stays too: every new micAsr stream makes the mixer connect to it over AIPC and wait up to 20 s for it
 # before opening the mic, so without it each hassmic (re)start was 20 s deaf.  Anything it sends out is dropped by the egress lock.
@@ -547,6 +568,7 @@ echo "egress limited to local addresses$([ -n "$HAVE6" ] || echo ", IPv6 off (no
 # Re-apply as well when the resolvers change (other network, new DHCP lease).
 [ "$1" = watch ] && while sleep 5; do
     [ -n "$HAVE6" ] || v6off                        # an interface that comes up later starts with IPv6 on
+    helper_off
     if adb_gate; then apply                         # says so itself
     elif [ "$(resolvers)" != "$DNS" ]; then apply; echo "lockdown re-applied, resolvers:" $DNS
     elif ! w=$(wrong); then apply; echo "lockdown re-applied ($w)"; fi

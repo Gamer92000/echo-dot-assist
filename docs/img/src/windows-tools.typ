@@ -2,7 +2,7 @@
 #show: fig
 
 // docs/WINDOWS.md: what a Windows PC needs once, before scripts/setup.sh (scripts/lib/setup.sh need_tools on
-// WINDOWS; the models' step_tools: adb, python3, unzip, curl, sha256sum).  Nothing for the unlock: it is done by hand,
+// WINDOWS; the models' step_tools: adb, python3, curl, sha256sum).  Nothing for the unlock: it is done by hand,
 // as the model's XDA thread says, which names what it needs.
 
 #let tools = (

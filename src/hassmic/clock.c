@@ -142,7 +142,7 @@ void clock_from_ha(uint32_t epoch)
     if (!r) atomic_store(&ha_handed, mono_now());
     pthread_mutex_unlock(&hand_mu);
     if (r) return;
-    fprintf(stderr, "clock: Home Assistant's time handed to root, this Echo's clock is %lld s %s\n", off < 0 ? -off : off, off < 0 ? "ahead" : "behind");
+    LOGT(LOG_NETWORK, "clock: Home Assistant's time handed to root, this Echo's clock is %lld s %s\n", off < 0 ? -off : off, off < 0 ? "ahead" : "behind");
 }
 
 int clock_from_ntp(uint32_t epoch, long long boot_cs)
@@ -246,6 +246,40 @@ static int zone_rule_names;                             /* its names are Home As
 
 static long long mono_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000; }
 
+/* the zone set (persist.sys.timezone), "" none */
+static void zone_set_now(char cur[100])
+{
+    cur[0] = 0;
+#ifdef __ANDROID__
+    __system_property_get("persist.sys.timezone", cur);
+#else
+    const char *e = getenv("HASSMIC_TIMEZONE"); snprintf(cur, 100, "%s", e ? e : "");           /* tests: the zone set */
+#endif
+}
+
+int clock_zone_set(void)
+{
+    char cur[100];
+#ifndef __ANDROID__
+    if (!getenv("HASSMIC_TIMEZONE")) return 1;          /* a PC has its own */
+#endif
+    zone_set_now(cur);
+    return cur[0] != 0;
+}
+
+/* The Dots' firmware empties persist.sys.timezone at every boot (init.puffin.rc, "Reset Timezone to default"), and
+ * Home Assistant's rule comes with its link: until then an NTP server's time showed in UTC on the clock display.  So the
+ * last zone, however it was found (a guess has the right time too), goes to root at the start */
+void clock_zone_restore(void)
+{
+    char cur[100], zone[100], p[300], line[104]; int how;
+    zone_set_now(cur);
+    if (cur[0] || !zone_read(zone, sizeof zone, &how, NULL)) return;
+    snprintf(p, sizeof p, "%s/timezone", state_dir()); snprintf(line, sizeof line, "%s\n", zone);
+    if (statefile_write(p, 0666, line, strlen(line))) { fprintf(stderr, "time zone: cannot write %s\n", p); return; }
+    fprintf(stderr, "time zone: none set after the boot, the last one (%s) handed to root\n", zone);
+}
+
 /* zone_thread: the rule worked through (the countries, the lookup, the files) */
 static void zone_from_ha(const char *posix, int names)
 {
@@ -263,11 +297,7 @@ static void zone_from_ha(const char *posix, int names)
         snprintf(told, sizeof told, "?");
         return;
     }
-#ifdef __ANDROID__
-    __system_property_get("persist.sys.timezone", cur);
-#else
-    const char *e = getenv("HASSMIC_TIMEZONE"); snprintf(cur, sizeof cur, "%s", e ? e : "");   /* tests: the zone set */
-#endif
+    zone_set_now(cur);
     const char *t = getenv("HASSMIC_TZDATA");
     /* no zone set (the Dot 2 starts every boot without persist.sys.timezone): the one known here before stands for it,
      * so a country missing once keeps it rather than a guess */

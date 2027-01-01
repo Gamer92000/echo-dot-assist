@@ -22,8 +22,9 @@ its speaker and microphones. It uses Bluetooth's hands-free profile (HFP).
 | Echo | Status |
 |---|---|
 | Echo Dot 2, Echo Dot 3, Echo Dot 5, Echo Show 5 | works; measured where each model's Bluetooth chip puts a call's audio |
-| Echo 2nd gen, Echo 4, Echo Dot 4, Echo Show 5 2nd gen, Echo Show 8 (1st and 2nd gen) | set up from their firmware, not tried on them yet |
+| Echo 2nd gen, Echo 4, Echo Dot 4, Echo Dot 5 with clock, Echo Show 5 2nd gen, Echo Show 8 1st gen | set up from their firmware, not tried on them yet |
 | Echo Input | the same, from its firmware; the call plays on its jack or a Bluetooth speaker |
+| Echo Show 8 2nd gen | calls ring and can be rejected; an answered call was only noise. A fix is in since 31 December 2026, not tried yet |
 
 The details for developers: [docs/re-hfp.md](../re-hfp.md); issue
 [#233](https://github.com/Gamer92000/echo-dot-assist/issues/233).
@@ -40,6 +41,9 @@ The details for developers: [docs/re-hfp.md](../re-hfp.md); issue
 anew. A phone looks at what the Echo offers only when it pairs.
 
 While the feature is on, every phone paired with the Echo sends its calls here whenever it is connected.
+
+When a phone drops off (out of range, the Echo restarting), the Echo calls it back and connects for calls again, as
+for music: see [When a phone drops off](Music-from-a-phone.md#when-a-phone-drops-off).
 
 ## When a call comes in
 
@@ -110,8 +114,8 @@ Assistant: its caller, or `unknown` where the phone gives none. It is empty when
 - Outside a call, the phone's volume does not touch the Echo's.
 
 **Sound.** Wideband (HD voice, 16 kHz) where the phone offers it, which most phones do; narrowband (8 kHz)
-otherwise. Measured on the Echo Dot 2, Dot 3, Dot 5 and Echo Show 5; on the Echo 2nd gen, Echo 4, Echo Dot 4, Echo Input,
-Echo Show 5 2nd gen and Echo Show 8, which have the same Bluetooth chips, not tried yet.
+otherwise. Measured on the Echo Dot 2, Dot 3, Dot 5 and Echo Show 5; on the Echo 2nd gen, Echo 4, Echo Dot 4, Echo Dot 5 with clock,
+Echo Input, Echo Show 5 2nd gen and Echo Show 8, which have the same Bluetooth chips, not tried yet.
 
 ## In Home Assistant
 
@@ -148,6 +152,8 @@ encrypted connection, as with Drop In.
 - **Another device holds the Echo's calls.** One device at a time: a phone takes the place from a TV box or the like
   that has no call, and another phone waits until the first disconnects.
 - **A Drop In is running.** The phone's call stays on the phone.
+- **The phone dropped off** and is not back yet. The Echo calls it back by itself
+  ([When a phone drops off](Music-from-a-phone.md#when-a-phone-drops-off)); pick the Echo on the phone to be quicker.
 
 ### A call answered on the phone talks on the Echo, or the other way round
 

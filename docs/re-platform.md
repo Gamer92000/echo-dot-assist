@@ -267,7 +267,8 @@ lipc-wait-event -m com.doppler.audiod '*'               # watch volume/mute even
   readers. Whether `acebuttond` takes an exclusive grab (`EVIOCGRAB`) is **UNVERIFIED** — `getevent -l /dev/input/event3`
   on the device answers it in one second.
 - If `acebuttond` keeps running it keeps its own behaviour: 5 s action hold starts `oobed` (setup mode, soft AP),
-  21 s hold factory-resets. Keep that as a rescue path, or stop `acebuttond` and handle everything ourselves.
+  21 s hold factory-resets (acebuttond only sends the event; `factory-reset` acts on it, and some minutes after boot hands
+  over to the app `com.amazon.factory_reset.neo`, started on that event through `dacd`'s hub, `neo-service-coordinator` and `neo-init`: main.sh `stock_reset`). Keep that as a rescue path, or stop `acebuttond` and handle everything ourselves.
 - **Mic mute is a hardware circuit with a kernel driver**, `gpio-privacy` (strings in the kernel in `firmware/images/boot.img`:
   `gpio-privacy-state-gpios`, `privacy_enable_gpio`, `privacy-button`, `gpio-privacy: no state-gpios`). Sysfs:
   `/sys/devices/platform/gpio-privacy/state` and `/enable`, owned by `ace_button_mgr` (`init.mt8516.rc:62-63`).

@@ -3,16 +3,16 @@
 info, the capabilities (API 1.15: Sendspin's client id for Music Assistant's pairing), entities and settings, the voice assistant (mic stream, wake words, replies, a second client, barge-in, "stop",
 streaming TTS), announcements over HTTP and HTTPS, do not disturb, volume, a media stop before the audio, mute.  The
 rest of the API in fake_ha_esphome_{timers,features,buttons,address}.py."""
-import asyncio, os, signal, subprocess
+import asyncio, os, signal, struct, subprocess, time
 from aioesphomeapi import SwitchInfo, NumberInfo, NumberState, SwitchState, SelectInfo, SelectState, TextSensorInfo, TextSensorState, SensorInfo
 from aioesphomeapi import APIClient, MediaPlayerInfo, MediaPlayerEntityState, MediaPlayerCommand, VoiceAssistantEventType as Ev, BinarySensorInfo, BinarySensorState
 from aioesphomeapi import APIVersion
 from aioesphomeapi.model import SendspinFeature, SendspinPairingTokenStatus
 from aiosendspin.noise.pairing_token import decode_psk_token
-from esphome_common import ROOT, LEAD_IN, check, until, sync, peak, speech, settled, run, https_server
+from esphome_common import ROOT, LEAD_IN, check, until, sync, peak, speech, settled, run, https_server, tls_files, stall_go, fetches, tone
 
 PORT, HTTP_PORT, WEB, HTTPS_PORT, SELF_PORT = 16953, 16954, 16955, 16966, 16967
-TLS12_PORT = 16968
+TLS12_PORT, LOCAL_PORT = 16968, 16969
 
 
 async def main(e):
@@ -163,9 +163,9 @@ async def main(e):
     page.set(wake_word_in_request="off")
 
     # Home Assistant asks for the wake word's audio (subscription flag WAKE_WORD_AUDIO, Home Assistant 2026.12 with its
-    # wake word check): the run opens on the word, from 100 ms ahead of it, its id and length in the start (wake_word_id,
-    # wake_word_audio_bytes), and the lead-in comes after the word, so that what Home Assistant keeps once it left the
-    # word out is what it got without it: the lead-in, then the command.  The start waits for the word's end
+    # Voice Support app's wake word check): the run opens on the word, from 100 ms ahead of it, its id and length up to
+    # the detection in the start (wake_word_id, wake_word_audio_bytes), at once (issue #393: the app picks a satellite
+    # ~0.5 s after the first one's start), and the stream goes on whole, no lead-in: the app says where the word ends
     unsub_va(); await sync(cli)
     ww = []
     async def start_ww(conv_id, flags, settings, phrase, wake_word_audio):
@@ -182,10 +182,10 @@ async def main(e):
     # audio ahead of it: 580 ms
     check(phrase == "Alexa" and wa is not None and wa.wake_word_id == "alexa" and n == 580 * 32,
           f"asked for: the wake word's id and length in the start, whole 10 ms: {phrase}, {wa}")
-    check(len(mic) > n + LEAD_IN and any(mic[:n]) and not any(mic[n:n + LEAD_IN]),
-          f"the word first ({n} bytes, not silence), then the lead-in ({LEAD_IN} bytes of silence)")
-    ahead = sum(chunks[:chunks.index(1600)]) - LEAD_IN if 1600 in chunks else None
-    check(ahead == 24000 + 8 * 32, f"the setting's replay and the 8 ms put ahead of it: {ahead} bytes ahead of the live stream")
+    check(len(mic) > n and any(mic[:n]), f"the word first ({n} bytes, not silence)")
+    # no lead-in anywhere: the replay alone ahead of the first live block (with it, 25600 bytes more)
+    ahead = sum(chunks[:chunks.index(1600)]) if 1600 in chunks else None
+    check(ahead == 24000 + 8 * 32, f"the setting's replay and the 8 ms put ahead of it, no lead-in: {ahead} bytes ahead of the live stream")
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_WAKE_WORD_END, None)     # Home Assistant took the word
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_VAD_END, None)
@@ -261,22 +261,87 @@ async def main(e):
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
     await sync(cli)
 
+    async def interrupted():
+        # The replacement buffers locally until the cut run ends. Only that run is aborted.
+        check(await until(lambda: stopped == [True]) and not started.is_set(), "the old run is aborted before the replacement")
+        stopped.clear()
+
+    async def release():
+        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+        await asyncio.wait_for(started.wait(), 5)
+        started.clear()
+
+    async def capture_ended():
+        await sync(cli)
+        chunks.clear()
+        await asyncio.sleep(0.25)
+        return not chunks and not stopped
+
     # A reply that asks a follow-up question (continue_conversation) must still be interruptible by the wake word:
-    # the reply is cut and the new pipeline starts at once, not after the full second of audio.
+    # the reply is cut and the new pipeline starts at once.
     before = os.path.getsize(play); finished.clear(); started.clear()
     proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "which light"})
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_END, {"conversation_id": "x", "continue_conversation": "1"})
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_END, {"url": f"http://127.0.0.1:{HTTP_PORT}/long.wav?s=3"})
-    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
-    await until(lambda: os.path.getsize(play) > before); started.clear()
+    check(await until(lambda: os.path.getsize(play) > before), "reply playing before the wake word")
+    started.clear(); stopped.clear()
     t0 = asyncio.get_running_loop().time(); proc.send_signal(signal.SIGUSR1)       # "Alexa" while it talks
-    await asyncio.wait_for(started.wait(), 5); dt = asyncio.get_running_loop().time() - t0
+    await interrupted(); await release(); dt = asyncio.get_running_loop().time() - t0
     played = (os.path.getsize(play) - before) / 96000
     check(dt < 1.0 and played < 2.0, f"wake word interrupts a continue-conversation reply: new pipeline after {dt:.2f} s, {played:.2f} s of 3 s played")
-    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "x", "message": "end of test pipeline"})
-    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+
+    # The old RUN_END releases the next request (#493). Check live audio after its lead-in and replay.
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_START, None)
+    await sync(cli); chunks.clear()
+    await until(lambda: stopped or chunks.count(1600) >= 3)
+    check(not stopped and chunks.count(1600) >= 3, f"still listening after the old RUN_END: stops {stopped}, live blocks {chunks.count(1600)}")
+    stopped.clear(); cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
     await sync(cli)
+    check(await capture_ended(), f"the new run's own RUN_END stops the microphone: {stopped}")
+
+    # What Home Assistant still says of the reply's run before its RUN_END is not the new run's either: a question back
+    # (it would open the microphone once more after the request), text to speech that failed
+    async def cut_reply():              # a reply cut by the wake word, its RUN_END still to come
+        started.clear(); e.wake(); await asyncio.wait_for(started.wait(), 5); n = os.path.getsize(play)
+        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "which light"})
+        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_END, {"url": f"http://127.0.0.1:{HTTP_PORT}/long.wav?s=3"})
+        check(await until(lambda: os.path.getsize(play) > n), "reply playing before the wake word")
+        started.clear(); stopped.clear(); e.wake(); await interrupted()
+    await cut_reply()
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_END, {"conversation_id": "x", "continue_conversation": "1"})
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "tts-failed", "message": "the old run's"})
+    await release()
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_START, None)
+    await sync(cli); chunks.clear()
+    await until(lambda: stopped or chunks.count(1600) >= 3)
+    check(not stopped and chunks.count(1600) >= 3, f"still listening after the old run's error: stops {stopped}, live blocks {chunks.count(1600)}")
+    stopped.clear(); cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None); await sync(cli); await asyncio.sleep(0.3)
+    check(await capture_ended() and not started.is_set(), f"the old run's question opens nothing after the new one: stops {stopped}, started {started.is_set()}")
+
+    # After the old RUN_END an error is the new run's, also without a RUN_START (refused)
+    await cut_reply()
+    await release()
+    check(not stopped, f"the old RUN_END alone ends nothing: stops {stopped}")
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "x", "message": "refused"}); await sync(cli)
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+    check(await capture_ended(), f"the new run refused: stops {stopped}")
+
+    # A reply cancelled while it is fetched: its RUN_END is dropped with the rest, and is not waited for in the next run
+    started.clear(); e.wake(); await asyncio.wait_for(started.wait(), 5)
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, {"url": f"http://127.0.0.1:{HTTP_PORT}/slow.wav"})
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "which light"})
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_PROGRESS, {"tts_start_streaming": "1"}); await sync(cli)
+    started.clear(); e.wake(); await interrupted(); await release()
+    check(not stopped, f"the cancelled run's RUN_END ends nothing: stops {stopped}")
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "x", "message": "refused"}); await sync(cli)
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+    check(await capture_ended(), f"the run after a cancelled reply refused: stops {stopped}")
+    started.clear()
 
     # "Stop" (SIGHUP here), the second keyword of the wake word model: ends what makes noise, never starts a pipeline.
     started.clear(); proc.send_signal(signal.SIGHUP); await asyncio.sleep(0.6)
@@ -284,11 +349,18 @@ async def main(e):
 
     async def reply_3s():               # a 3 s reply that would listen again afterwards
         proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
+        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
         cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "which light"})
         cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_END, {"conversation_id": "x", "continue_conversation": "1"})
         cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_END, {"url": f"http://127.0.0.1:{HTTP_PORT}/long.wav?s=3"})
         cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
         n = os.path.getsize(play); await until(lambda: os.path.getsize(play) > n); started.clear()
+
+    # This time the reply's RUN_END came before the interruption. The next one counts even without RUN_START.
+    await reply_3s(); stopped.clear()
+    e.wake(); await asyncio.wait_for(started.wait(), 5)
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None); await sync(cli)
+    check(await capture_ended(), f"no old RUN_END outstanding: stops {stopped}")
 
     before = os.path.getsize(play); started.clear(); await reply_3s()
     proc.send_signal(signal.SIGHUP); await settled(play)
@@ -310,19 +382,155 @@ async def main(e):
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
     await sync(cli)
 
-    # streaming TTS: URL arrives with RUN_START, playback may begin at INTENT_PROGRESS, long before TTS_END
-    before = os.path.getsize(play); finished.clear(); started.clear()
-    proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
-    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, {"url": f"http://127.0.0.1:{HTTP_PORT}/stream.wav"})
-    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "tell me a story"})
-    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_PROGRESS, {"tts_start_streaming": "1"})
+    # Streaming TTS: the URL comes at RUN_START, the fetch at INTENT_PROGRESS
+    http, https = f"http://127.0.0.1:{HTTP_PORT}", f"https://127.0.0.1:{HTTPS_PORT}"
+
+    def player_states(n): return [int(s.state) for s in states[n:] if isinstance(s, MediaPlayerEntityState)]
+
+    async def idle(n):
+        check(await until(lambda: player_states(n)[-2:] == [2, 1], 10), "media player went from playing to idle")
+
+    async def stream(url, busy=False):
+        before = os.path.getsize(play); finished.clear(); started.clear(); fetches.clear()
+        proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5); started.clear()
+        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, {"url": url})
+        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "tell me a story"})
+        n = len(states)
+        if busy:
+            cli.media_player_command(mp[0].key, media_url=http + "/long.wav?s=3")
+            await until(lambda: os.path.getsize(play) > before)
+        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_PROGRESS, {"tts_start_streaming": "1"})
+        return before, n
+
+    def tts_end(url):
+        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_END, {"url": url})
+        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+
+    url = http + "/stream.wav"
+    before, _ = await stream(url)
     await until(lambda: os.path.getsize(play) > before, 3)
     early = os.path.getsize(play) - before
-    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_END, {"url": f"http://127.0.0.1:{HTTP_PORT}/stream.wav"})
-    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+    tts_end(url)
     await until(lambda: os.path.getsize(play) - before >= 48000 and finished)
     check(early > 0 and os.path.getsize(play) - before == 48000 and finished == [True],
           f"streaming reply starts at INTENT_PROGRESS and plays once: early={early}, total={os.path.getsize(play) - before}, finished={finished}")
+
+    # The same URL again in a new run, a stop, a follow-up.
+    # A second fetch would report PLAYING as TTS_END is handled, before sync returns
+    for how in ("finish", "stop", "HTTPS follow-up"):
+        follow = how == "HTTPS follow-up"
+        path = "/long.wav?s=3" if how == "stop" else "/stream.wav"
+        url = (https if follow else http) + path
+        before, _ = await stream(url)
+        if how == "stop":
+            await until(lambda: os.path.getsize(play) > before)
+            cli.media_player_command(mp[0].key, command=MediaPlayerCommand.STOP)
+        if follow:
+            cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_END, {"conversation_id": "x", "continue_conversation": "1"})
+        check(await until(lambda: finished == [how != "stop"]), f"stream finished before TTS_END ({how})")
+        got = os.path.getsize(play) - before; n = len(states)
+        stopped.clear(); tts_end(url); await sync(cli)
+        if follow:
+            await asyncio.wait_for(started.wait(), 5)
+            check(not stopped, f"the old RUN_END leaves the follow-up listening: stops {stopped}")
+        played = 0 < got < 288000 if how == "stop" else got == 48000
+        check(played and 2 not in player_states(n) and fetches[path] == 1 and finished == [how != "stop"] and os.path.getsize(play) - before == got,
+              f"late TTS_END ({how}): {got} bytes, fetches={fetches[path]}, finished={finished}")
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "x", "message": "end of the follow-up"})
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+    await sync(cli)
+
+    # The rest held back past the read limit (5 s here).  Over HTTPS the decoder can be seconds behind the transfer
+    for server, path, size, stop in ((http, "/stall.wav", 48000, False), (https, "/stall.wav?s=6", 576000, False),
+                                     (http, "/stall.wav", 48000, True)):
+        stall_go.clear()
+        before, _ = await stream(server + path)
+        if stop:
+            await until(lambda: os.path.getsize(play) > before)
+            cli.media_player_command(mp[0].key, command=MediaPlayerCommand.STOP)
+        check(await until(lambda: finished == [False], 20), "stalled stream finished before TTS_END")
+        got = os.path.getsize(play) - before; n = len(states); stall_go.set()
+        tts_end(server + path); await sync(cli)
+        if not stop: await until(lambda: len(finished) == 2, 20)
+        total = os.path.getsize(play) - before
+        if stop:
+            check(0 < got <= size - 24000 and 2 not in player_states(n) and fetches[path] == 1 and total == got and finished == [False],
+                  f"TTS_END after a stop during the wait: {got} bytes, then {total}, fetches={fetches[path]}, finished={finished}")
+        else:
+            check(got == size - 24000 and fetches[path] == 2 and total == got + size and finished == [False, True],
+                  f"stream cut by the read limit ({server}) fetched again whole at TTS_END: {got} bytes, then {total}, "
+                  f"fetches={fetches[path]}, finished={finished}")
+
+    # The same in FLAC (12 of its 24 frames, then nothing): the read limit ends the stream there too, once (dr_flac asks
+    # again after a short read).  late: the rest comes right after the limit, and must not play before the retry.  The
+    # header alone, then nothing: playback has begun with it, or the reply is not fetched again and never heard
+    for path, late in (("/stall.flac", False), ("/stall.flac", True), ("/headstall.flac", False)):
+        def limits(): return e.log().count("nothing came for")
+        stall_go.clear(); n = limits()
+        before, _ = await stream(http + path)
+        if late:
+            check(await until(lambda: limits() > n, 10), "stalled FLAC stream ran into the read limit")
+            stall_go.set()
+        check(await until(lambda: finished == [False], 20), "stalled FLAC stream finished before TTS_END")
+        got = os.path.getsize(play) - before; stall_go.set()
+        tts_end(http + path); await sync(cli)
+        await until(lambda: len(finished) == 2, 20)
+        total = os.path.getsize(play) - before
+        check((got == 0 if "head" in path else 0 < got <= 12 * 8192) and fetches[path] == 2 and total == got + 192000 and finished == [False, True] and limits() == n + 1,
+              f"{path}: FLAC stream cut by the read limit (the rest {'late' if late else 'never'}) fetched again whole at TTS_END: {got} bytes, "
+              f"then {total}, fetches={fetches[path]}, limits={limits() - n}, finished={finished}")
+
+    # A fetch that ends before any audio, and nothing else played since: TTS_END fetches the reply again.  It was taken
+    # for one still being fetched, and never heard: an MP3 (begun at its first frame) stalled ahead of it, a 404
+    for path, sizes in (("/headstall.mp3", (44000, 52000)), ("/missing.wav?once&alone", (48000, 48000))):
+        stall_go.clear()
+        before, _ = await stream(http + path)
+        check(await until(lambda: finished == [False], 10), f"{path}: reported as not played")
+        got = os.path.getsize(play) - before; stall_go.set()
+        tts_end(http + path); await until(lambda: len(finished) == 2, 5)
+        total = os.path.getsize(play) - before
+        check(got == 0 and sizes[0] <= total <= sizes[1] and fetches[path] == 2 and finished == [False, True],
+              f"{path}: failed before its audio, fetched again at TTS_END: {got} bytes, then {total}, fetches={fetches[path]}, finished={finished}")
+
+    # "<wake word>, stop" while such a reply's audio is awaited, in the first fetch and in the one at TTS_END (the failed one
+    # had left the Echo idle: the wake word opened a run beside it, and the old reply played into that): cancelled
+    for path, n in (("/headstall.mp3", 1), ("/missing.mp3?once&headstall", 2)):
+        stall_go.clear()
+        before, _ = await stream(http + path)
+        if n == 2:
+            check(await until(lambda: finished == [False], 5), "first fetch failed")
+            tts_end(http + path)
+        check(await until(lambda: fetches[path] == n, 5), f"MP3 reply being fetched ({n})"); await sync(cli)
+        stopped.clear(); proc.send_signal(signal.SIGUSR1)
+        if n == 1:
+            await until(lambda: True in stopped)
+            tts_end(http + path)
+        await asyncio.wait_for(started.wait(), 5)
+        proc.send_signal(signal.SIGHUP); await until(lambda: stopped.count(True) == (2 if n == 1 else 1), 5)
+        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+        stall_go.set()
+        await sync(cli); await asyncio.sleep(0.5); await settled(play)
+        check(os.path.getsize(play) == before and fetches[path] == n and stopped == [True] * (2 if n == 1 else 1),
+              f'"<wake word>, stop" while an MP3 reply is awaited (fetch {n}): {os.path.getsize(play) - before} bytes played, stops {stopped}')
+        started.clear(); finished.clear()
+
+    # Busy, a failed fetch before playback, or a WAV with just its headers.  For the first two, other media's
+    # played() clears tts_expected.  For the empty WAV the reply's own played() does
+    for how, path, media in (("busy", "/stream.wav", 288000), ("404", "/missing.wav?once", 48000), ("empty", "/empty.wav?once", 0)):
+        before, n = await stream(http + path, busy=how == "busy")
+        await idle(n)
+        if how == "404":
+            n = len(states)
+            cli.media_player_command(mp[0].key, media_url=http + "/a.wav")
+            await idle(n)
+        got = os.path.getsize(play) - before
+        count = 1 if how == "busy" else 2
+        check(await until(lambda: finished == [False]), f"first attempt reported before TTS_END ({how})")
+        tts_end(http + path)
+        await until(lambda: len(finished) == 2)
+        reply = os.path.getsize(play) - before - got
+        check(got == media and fetches[path] == count and reply == 48000 and finished == [False, True],
+              f"retry at TTS_END ({how}): {got} bytes of media, then {reply} of the reply, fetches={fetches[path]}, finished={finished}")
 
     before = os.path.getsize(play)
     res = await cli.send_voice_assistant_announcement_await_response(f"http://127.0.0.1:{HTTP_PORT}/a.wav", 15, "hello",
@@ -336,6 +544,36 @@ async def main(e):
     got = os.path.getsize(play) - before
     check(res.success and 44000 <= got <= 52000, f"MP3 announcement decoded and played: {got} bytes (1 s at 24 kHz = 48000)")
 
+    # FLAC, as Voice Alarms (hass_alarm) streams an alarm: uncompressed frames paced in real time, the length unknown
+    before = os.path.getsize(play); t0 = time.monotonic()
+    res = await cli.send_voice_assistant_announcement_await_response(f"http://127.0.0.1:{HTTP_PORT}/alarm.flac", 15, "flac")
+    got = os.path.getsize(play) - before
+    with open(play, "rb") as f: f.seek(before); played = f.read()
+    # the tone as sent, scaled by the volume (the played file is after the Echo's gain): a least-squares fit, past a
+    # possible fade-in, leaves less than 1 % of its energy
+    p = struct.unpack(f"<{len(played) // 2}h", played)[2000:]; t = struct.unpack(f"<{len(played) // 2}h", tone(48000, 2.0)[:len(played)])[2000:]
+    g = sum(a * b for a, b in zip(p, t)) / max(1, sum(b * b for b in t)); rest = sum((a - g * b) ** 2 for a, b in zip(p, t)); energy = sum(a * a for a in p)
+    check(res.success and got == 2 * 96000 and g > 0 and rest < 0.01 * energy and time.monotonic() - t0 >= 1.5,
+          f"FLAC announcement streamed in real time decoded and played as sent: {got} bytes in {time.monotonic() - t0:.1f} s, gain {g:.2f}, rest {rest / max(energy, 1):.4f}")
+    # FLAC with an ID3 tag in front (skipped, not taken for MP3) and a 180 kB SEEKTABLE (passed over as padding: dr_flac
+    # would keep room for every point, and cannot seek on a socket anyway); a STREAMINFO of six channels refused at once
+    before = os.path.getsize(play)
+    res = await cli.send_voice_assistant_announcement_await_response(f"http://127.0.0.1:{HTTP_PORT}/tagged.flac", 15, "flac")
+    got = os.path.getsize(play) - before
+    check(res.success and got == 2 * 96000, f"FLAC with an ID3 tag and a large seektable played: {got} bytes")
+    check(await until(lambda: "media: FLAC's seek table (180000 bytes) passed over" in e.log(), 2), "its seek table passed over as padding")
+    t0 = time.monotonic()
+    res = await cli.send_voice_assistant_announcement_await_response(f"http://127.0.0.1:{HTTP_PORT}/ch6.flac", 15, "flac")
+    check(not res.success and time.monotonic() - t0 < 1.5 and "media: FLAC of 6 channels: not played" in e.log(), f"FLAC of six channels refused at its header ({time.monotonic() - t0:.1f} s)")
+    # a FLAC that ends inside a metadata block: dr_flac opens it all the same, and it counted as played
+    before = os.path.getsize(play)
+    res = await cli.send_voice_assistant_announcement_await_response(f"http://127.0.0.1:{HTTP_PORT}/cut.flac", 15, "flac")
+    check(not res.success and os.path.getsize(play) == before and "media: the FLAC ended in its header" in e.log(),
+          f"FLAC cut inside its seek table reported as not played: success={res.success}")
+    before = os.path.getsize(play)
+    res = await cli.send_voice_assistant_announcement_await_response(f"http://127.0.0.1:{HTTP_PORT}/tagged.mp3", 15, "x")
+    got = os.path.getsize(play) - before
+    check(res.success and 44000 <= got <= 52000, f"MP3 with a 40 kB ID3 tag in front played: {got} bytes")
     res = await cli.send_voice_assistant_announcement_await_response("http://127.0.0.1:1/none.wav", 15, "x")
     check(not res.success, "unreachable announcement URL reports failure")
 
@@ -360,6 +598,22 @@ async def main(e):
     before = os.path.getsize(play)
     res = await cli.send_voice_assistant_announcement_await_response(f"https://127.0.0.1:{SELF_PORT}/a.wav", 15, "self-signed")
     check(not res.success and os.path.getsize(play) == before, "self-signed certificate refused while checks are on")
+    check('"Check HTTPS certificates" off accepts it; a CA of your own' in e.log(), "... and the log names both ways out")
+    # a CA of the owner's for one address (issue #490, media_ca.c)
+    os.mkdir(os.path.join(state, "own")); own_ca, own_srv, _ = tls_files(os.path.join(state, "own"))
+    local, local_url = https_server(LOCAL_PORT, own_srv), f"https://127.0.0.1:{LOCAL_PORT}/a.wav"
+    async def plays(url):
+        before = os.path.getsize(play); res = await cli.send_voice_assistant_announcement_await_response(url, 15, "own CA")
+        return res.success and os.path.getsize(play) - before == 48000
+    def media_ca(pem): return page.call("POST", "/api/media-ca", f"127.0.0.1\n{LOCAL_PORT}\n".encode() + open(pem, "rb").read())[0] == 200
+    check(not await plays(local_url), "a server the owner's CA signed: refused without that CA")
+    check(media_ca(own_ca) and await plays(local_url) and await plays(f"https://127.0.0.1:{HTTPS_PORT}/a.wav"), "... played with it, and other servers as before")
+    page.set(https_verify="off")
+    check(media_ca(os.path.join(state, "ca.pem")) and not await plays(local_url) and "this address is always checked" in e.log(),
+          "another CA for that address: refused also with checks off, and the log does not say that off would accept it")
+    page.set(https_verify="on")
+    check(page.call("POST", "/api/media-ca", b"remove")[0] == 200, "the CA removed"); local.shutdown()
+    before = os.path.getsize(play)
     page.set(https_verify="off")
     check(conf().get("https_verify") == "off", f"certificate checks off, persisted: {conf().get('https_verify')}")
     res = await cli.send_voice_assistant_announcement_await_response(f"https://127.0.0.1:{SELF_PORT}/a.wav", 15, "self-signed")
@@ -368,6 +622,74 @@ async def main(e):
     before = os.path.getsize(play)
     res = await cli.send_voice_assistant_announcement_await_response("https://127.0.0.1:1/none.wav", 15, "x")
     check(not res.success and os.path.getsize(play) == before, "unreachable HTTPS URL reports failure")
+
+    # Long addresses (issue #375): a signed or stream URL of 1100 to 1600 bytes was cut at 1023 and the cut one fetched.
+    # Whole up to HTTP_URL_MAX - 1 (8191) bytes, over plain HTTP and HTTPS; a longer one (or one with a NUL) is fetched
+    # not at all: an announcement finished as not played, the media player idle, a chime left out, a reply none
+    URL_MAX = 8191
+    def padded(base, n, tag):                       # an address of exactly n bytes, its path unique by tag
+        head = f"{base}/a.wav?{tag}="
+        return head + "x" * (n - len(head))
+    for base, n in ((http, 1500), (https, 3000), (http, URL_MAX), (https, URL_MAX)):
+        url = padded(base, n, f"long{n}{base[:5]}"); path = url[len(base):]
+        before = os.path.getsize(play)
+        res = await cli.send_voice_assistant_announcement_await_response(url, 15, "long")
+        check(res.success and os.path.getsize(play) - before == 48000 and fetches[path] == 1,
+              f"an announcement's address of {n} bytes over {base.split(':')[0]}: fetched whole and played: {os.path.getsize(play) - before} bytes, fetched {fetches[path]}x")
+    before = os.path.getsize(play); n = len(states)
+    url = padded(http, 1600, "mp"); cli.media_player_command(mp[0].key, media_url=url)
+    await idle(n)
+    check(os.path.getsize(play) - before == 48000 and fetches[url[len(http):]] == 1, "play_media with an address of 1600 bytes played whole")
+    for base in (http, https):
+        url = padded(base, URL_MAX + 1, f"over{base[:5]}"); path = url[len(base):]
+        before = os.path.getsize(play)
+        res = await cli.send_voice_assistant_announcement_await_response(url, 15, "too long")
+        check(not res.success and os.path.getsize(play) == before and not fetches[path],
+              f"an announcement's address of {URL_MAX + 1} bytes over {base.split(':')[0]}: not played, not fetched (success {res.success})")
+    before = os.path.getsize(play); n = len(states)
+    url = padded(http, 9000, "mpover"); cli.media_player_command(mp[0].key, media_url=url)
+    await until(lambda: player_states(n)[-1:] == [1], 5)
+    await asyncio.sleep(0.5)
+    check(player_states(n) == [1] and os.path.getsize(play) == before and not fetches[url[len(http):]],
+          f"play_media with an address of 9000 bytes: idle at once, not fetched: states {player_states(n)}")
+    check("media: play_media: an address of 9000 bytes, longer than the 8191 this Echo takes: not fetched" in e.log()
+          and "media: announcement: an address of 8192 bytes, longer than the 8191 this Echo takes: not fetched" in e.log(),
+          "the log says why, with the length only")
+    chime = padded(http, 9000, "chime")
+    before = os.path.getsize(play)
+    res = await cli.send_voice_assistant_announcement_await_response(http + "/a.wav", 15, "no chime", chime)
+    check(res.success and os.path.getsize(play) - before == 48000 and not fetches[chime[len(http):]],
+          f"a chime's address too long: left out, the message played: {os.path.getsize(play) - before} bytes")
+    before = os.path.getsize(play)
+    res = await cli.send_voice_assistant_announcement_await_response(http + "/a.wav\0/b.wav", 15, "nul")
+    check(not res.success and os.path.getsize(play) == before and "media: announcement: an address with a NUL byte in it" in e.log(),
+          "an address with a NUL byte in it: not played")
+    before = os.path.getsize(play)
+    res = await cli.send_voice_assistant_announcement_await_response(http + "/a.wav?longhead", 15, "long header")
+    check(res.success and os.path.getsize(play) - before == 48000,
+          f"a header line of 1023 bytes over plain HTTP: the head read to its end, the body played: {os.path.getsize(play) - before} bytes")
+    before = os.path.getsize(play)
+    res = await cli.send_voice_assistant_announcement_await_response(http + "/a.wav?x y", 15, "space")
+    check(not res.success and os.path.getsize(play) == before and not any(k.startswith("/a.wav?x") for k in fetches),
+          "an address with a space in it over plain HTTP: refused, nothing sent (the request line would end there)")
+    before = os.path.getsize(play)
+    res = await cli.send_voice_assistant_announcement_await_response(f"http://127.0.0.1:{HTTP_PORT}?q=1", 15, "no slash")
+    check(res.success and os.path.getsize(play) - before == 48000 and fetches["/?q=1"] == 1,
+          f"an address with a query and no path asks for /?q=1: {dict((k, v) for k, v in fetches.items() if k.startswith('/?'))}")
+    # a reply's address too long (RUN_START's and TTS_END's url): no reply fetched, the run ends as one without
+    reply = padded(http, 9000, "reply")
+    finished.clear(); started.clear()
+    proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5); started.clear()
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, {"url": reply})
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "hello"})
+    tts_end(reply)
+    await sync(cli); await asyncio.sleep(0.5)
+    check(not fetches[reply[len(http):]] and "media: reply: an address of 9000 bytes" in e.log(), "a reply's address too long: not fetched, said")
+    proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
+    check(True, "the next wake word starts a run after it")
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "x", "message": "end of test pipeline"})
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+    await sync(cli)
 
     dnd = by.get("do_not_disturb")
     check(isinstance(dnd, SwitchInfo), "do not disturb switch listed")
@@ -422,4 +744,4 @@ async def main(e):
     # Debug access: on the settings page only, with a press of its own (tests/fake_web.py)
     check("debug_access_adb" not in by, "no debug access switch in Home Assistant")
 
-run(main, (PORT, HTTP_PORT, WEB, HTTPS_PORT, SELF_PORT))
+run(main, (PORT, HTTP_PORT, WEB, HTTPS_PORT, SELF_PORT), {"HASSMIC_MEDIA_WAIT": "5"}, log=True)   # the read limit: 5 s, not 15 (the hold-ups above)

@@ -43,6 +43,7 @@
 #include "http.h"
 #include "json.h"
 #include "mass.h"
+#include "monocond.h"
 #include "ring.h"
 #include "sendspin.h"
 #include "settings.h"
@@ -78,13 +79,13 @@
 #define KIOSK_PKG "me.jxl.kiosk_satellite"
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t cv = PTHREAD_COND_INITIALIZER;
+MONO_COND(cv)
 /* told: the UI has it on; came: it came on since the last write; at: when it came on (mono_ms) */
 static struct { char name[48]; int on, told, came; unsigned gen, sent; long long at; } pats[NPAT];
 static int npats;
 static atomic_int level_db = -1000;
 static char tz[160]; static unsigned tz_gen, tz_sent;
-static unsigned lang_gen = 1, lang_sent;   /* the language for the date ("lg"): the setting, or the zone's (core_speech_language) */
+static unsigned lang_gen = 1, lang_sent;   /* the language for the date ("lg"): date_language, else the one spoken (core_speech_language) */
 static char title[256], artist[256], album[256]; static unsigned meta_gen, meta_sent;
 static int mstate, mspeed = 1000; static long long mpos, mpos_at, mdur; static unsigned prog_gen, prog_sent;
 static int cvol, cmuted, cshuffle = -1; static char cmds[256], crepeat[8]; static unsigned ctl_gen, ctl_sent;
@@ -888,7 +889,13 @@ static void *writer(void *arg)
         dirty = 0;                                               /* (what changes from here on: looked at again at once) */
         if (home_sent != home_gen || !home_told) { put(&o, "home %s", home_set ? home : "-"); home_sent = home_gen; home_told = 1; }
         if (tz_sent != tz_gen) { if (tz[0]) put(&o, "tz %s", tz); tz_sent = tz_gen; }
-        if (lang_sent != lang_gen) { char l[16]; core_speech_language(l, sizeof l); put(&o, "lg %s", l[0] ? l : "-"); lang_sent = lang_gen; }
+        if (lang_sent != lang_gen) {
+            const char *date = settings_date_language();
+            char l[16];
+            if (!date[0]) { core_speech_language(l, sizeof l); date = l; }
+            put(&o, "lg %s", date[0] ? date : "-");
+            lang_sent = lang_gen;
+        }
         /* with how long ago it came on: a new UI ends the timed ones (an error's flash, which nothing unsets) by
          * themselves; one that came and went since the last write: on, then off.  The age from a clock read under the
          * lock: `now` is from before it, and a pattern set in between came out negative ("p+ setup-mode -3"; CI saw it) */
@@ -982,10 +989,9 @@ static void *writer(void *arg)
         if (fails && ready_at && now - ready_at > 10000) fails = 0;   /* it came up and stayed up */
         if (hungs && ready_at && now - ready_at > 600000) hungs = 0;
         pthread_mutex_lock(&lock);
-        struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
         long wait_ms = lv != lv_sent || now - lv_at < 1000 ? LEVEL_MS : 250;   /* (a level that moves: looked at 30 times a
                                                                    second, the band's frames or not; the core's state is read every second anyway) */
-        ts.tv_nsec += wait_ms * 1000000L; ts.tv_sec += ts.tv_nsec / 1000000000L; ts.tv_nsec %= 1000000000L;
+        struct timespec ts = mono_in(wait_ms);
         if (!fifo.n && !dirty) pthread_cond_timedwait(&cv, &lock, &ts);   /* (a change while it wrote: no wait for it) */
         pthread_mutex_unlock(&lock);
     }

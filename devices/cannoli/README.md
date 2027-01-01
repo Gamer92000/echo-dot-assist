@@ -6,7 +6,7 @@ unlocked from stock by the bundle route, set up from a phone, adopted by Home As
 (2026-11-14/15;
 [PLAN.md](../../PLAN.md)).
 
-This is the one model with no guided setup yet: you solder three wires and run gamer-firebreak ([Gamer92000's unofficial fork](https://github.com/Gamer92000/gamer-firebreak) of [firebreak](https://github.com/bboe/firebreak)), which
+You solder three wires and run gamer-firebreak, by hand as this page says or from the [guided setup](#the-guided-setup) ([Gamer92000's unofficial fork](https://github.com/Gamer92000/gamer-firebreak) of [firebreak](https://github.com/bboe/firebreak)), which
 builds nothing and downloads the few pieces it needs, and you hand it this port's **layer**, a
 file of about 7 MB from this repository's releases. What it installs is **rooted stock Fire OS
 with TWRP and this port on it**: gamer-firebreak makes the rooted system image on your computer from
@@ -48,6 +48,15 @@ Amazon's stock one and bakes the layer in, as the OS builder used to bake the po
   adb. Three runs that day stopped first, on things only a Dot could show, all fixed. What has
   run for longer is the older route with a bundle built by the OS builder. Keep the wires on,
   and expect to run the command again rather than lose the Dot.
+
+## The guided setup
+
+`scripts/setup.sh cannoli`, on Linux, goes through this page with you: it installs gamer-firebreak and
+its USB rules, takes the newest release's layer or builds one from your checkout, shows the wiring, runs
+gamer-firebreak (which asks its own questions, as [below](#3-unlock-and-install)), then puts the Dot on
+your Wi-Fi, typed on the PC or given from your phone, and takes your settings. It can be stopped and run
+again at any point, and `--dry-run` shows the steps without doing any. **It has not run on a real Dot yet**: read this page first, and
+[report](https://github.com/Gamer92000/echo-dot-assist/issues) what it did.
 
 ## What you need
 
@@ -110,9 +119,16 @@ large gold screw holes, its centre pad and the one right of it cross-hatched —
 
 | Pad | Where | USB wire |
 |---|---|---|
-| GND | centre pad of the nine | black (or shield) |
+| GND | centre pad of the nine, or the metal shield (below) | black (or shield) |
 | D− | straight below GND | white |
 | D+ | corner pad left of D− | green |
+
+**Tape over the pad right of the centre before you solder.** On the Echo Dot 5 with clock, whose pads are laid out the
+same, that pad carries 12 V. Nobody has measured it on this model, so treat it as if it did, and solder with the Dot's
+power cable out.
+
+Soldering to the GND pad can be hard. Ground does not have to be the pad: tape the cable's ground wire onto the Dot's
+metal shield instead.
 
 Leave the cable's +5 V (red) wire unconnected and insulated. Insulate the joints, route the wires
 out through the recess, put the screws back in, stick the foot loosely back on, and plug the USB
@@ -186,6 +202,12 @@ port's own update bundle: every file of it under `/system/hassmic` as an update 
 script's after each. So the factory copy a boot falls back to is the set an update installs, and
 [How the port runs](#how-the-port-runs) below is unchanged by it.
 
+**The Fire OS it is made for.** A layer is made for one Fire OS build, and its manifest names it: the
+`_user_<build>_` of the bundle's `device.conf` `FIRMWARE_FILE`, the stock update this port was worked out
+against, so 8349 for `hassmic-cannoli-overlay.zip`. gamer-firebreak refuses a layer that names none, and
+puts the build a layer names on the Dot before it bakes the layer in, whatever the Dot held: a Dot on
+another build comes out on the layer's, with this port on it.
+
 **The update key.** A layer carries `update.pub`: the Dot asks for that file before it installs
 any update, and checks a pushed bundle against it. It is the key the bundle was signed with, so
 a Dot takes what whoever built the bundle signs afterwards. The released layer has the project's
@@ -214,9 +236,12 @@ script on the computer it runs on. Take a layer from a release you trust, as you
 ## After the install
 
 The Echo boots into this port on rooted stock Fire OS: Amazon's system apart from root adb over
-USB, no updates, and `/system/hassmic` holding the port. The guided setup does not cover cannoli —
-`scripts/setup.sh` stops with a pointer to this README. Set the Dot up from your phone as the other
-models' pages say.
+USB, no updates, and `/system/hassmic` holding the port. Put the Dot on your Wi-Fi
+[from your phone](../../docs/wiki/Setting-up-from-a-phone.md) (the guided setup has done that by now),
+then add it in Home Assistant.
+
+**Keep `~/.android/adbkey`.** The rooted Dot takes adb over USB from the PC that rooted it and no other
+([gamer-firebreak's guide][firebreak-guide]).
 
 [Updates](../../README.md#updating) arrive over Wi-Fi: pick a channel on the settings page and
 Home Assistant offers what that channel has, signed with the release key. A pushed update has to
@@ -224,12 +249,12 @@ verify against `update.pub` ([above](#how-the-layer-works)): with the released l
 that is the project's key, so pushing your own builds needs a layer of your own.
 
 ```sh
-DEVICE=cannoli scripts/ota-push.sh <echo-ip>
+DEVICE=cannoli STUBS=1 scripts/ota-push.sh <echo-ip>
 ```
 
 The DEVICE matters; the default is another model. On a commit GitHub has built, nothing compiles;
-on your own unpublished commits it builds locally and needs the same `NDK` and `STUBS=1` as any
-build here. Volume Up at power-on enters the recovery in slot B.
+on your own unpublished commits, or with the NDK in `toolchain/`, it builds locally: `STUBS=1` spares
+that build the unpacked firmware. Volume Up at power-on enters the recovery in slot B.
 
 ## Going back to stock
 
@@ -272,8 +297,9 @@ was dark, gets them there. The step runs only in an install: on a Dot that is ro
 ### The layer is refused
 
 gamer-firebreak stops before it touches the Echo, naming the file: *not a ZIP archive* (the download did
-not finish or is not the layer), *no overlay.json*, or *the layer is not one gamer-firebreak can read*.
-Download it again from [the releases][releases]. A layer that is read but does not fit the image
+not finish or is not the layer), *no overlay.json*, or *the layer is not one gamer-firebreak can read*,
+which a layer is that *names no Fire OS build*: one packed before its manifest named the build it was made
+for, so take a newer release's. Download it again from [the releases][releases]. A layer that is read but does not fit the image
 — *the image already has …* for a file of the stock image it would replace — is one made for
 another image or another gamer-firebreak: use the layer of the release you took the rest from.
 
@@ -305,7 +331,7 @@ same stock with a layer holds the same files with the same modes and labels, and
 rules, as that one did, and it booted on a Dot on 2026-12-01 with this port running. Bluetooth
 audio from a phone works (a user's Dot 5, issue #309: an iPhone over AAC, 19 minutes with a pause,
 no dropouts). Open: playing to a Bluetooth speaker, the volume curve (the Dot 2's stands in),
-guided setup.
+a run of the guided setup on a Dot.
 
 Updates never touch the read-only system image, so a broken update cannot brick the Echo. If a
 new version works but cuts the Echo off the network, the Echo steps back by itself: after two

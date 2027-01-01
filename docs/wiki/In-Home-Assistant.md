@@ -31,8 +31,9 @@ part they need, as the table says).
 | **Wake sound** | A select: Off, On or Automatic (no tone when you go straight on after the wake word). Off keeps the sound you chose. See [The wake sound](Talking-to-your-Echo.md#the-wake-sound). It was a switch until 2026-12-07. |
 | **Equalizer** (bass, mid, treble) | −6 to +6 dB each. Amazon's own equalizer, on everything the Echo plays. |
 | **LED auto brightness**, **LED brightness** | Setting a level holds the ring at that level and switches auto brightness off. On an Echo Show: the brightness of the light band, with no automatic. |
+| **Clock display**, **Clock brightness**, **Clock auto brightness**, **Clock face**, **12-hour clock**, **Timers on the clock**, the action `clock_show` | Echo Dot with clock only: what its display shows and how bright it is. See [Light ring](Light-ring.md#echo-dot-with-clock-the-clock-display). |
 | **Adaptive brightness**, **Screen brightness**, **Adaptive brightness adjustment** | Echo Show only: the screen's backlight. See [Echo Show](Echo-Show.md#brightness). |
-| **Timer ringing**, **Ringing timers** | On while a finished timer rings; the names of the ringing timers (a diagnostic entity). See [Timers](Timers.md). |
+| **Timer ringing**, **Ringing timers** | On from a timer's end until its ring is over; the names of the ringing timers (a diagnostic entity). See [Timers](Timers.md). |
 | **Stop ringing** | A button: ends a ringing timer and nothing else. |
 | **Next timer**, **Next timer name**, **Next timer length** | The running timer that ends first: when it ends (a timestamp), its name, and the length it was set for (in seconds). Unknown while no timer runs. |
 | **Button** | An event for each press and each 1-second hold of the action button and the volume buttons. See [Buttons](Buttons.md). |
@@ -72,10 +73,10 @@ A feature only shows on Echos that can do it: the table says which.
 | **Light sensor** | off | "Illuminance". See [Sensors](Sensors.md#light-sensor). |
 | **Wi-Fi signal** | off | "Wi-Fi signal", a diagnostic entity. See [Sensors](Sensors.md#wi-fi-signal). |
 | **Ultrasound motion** (Echo 4, Echo Dot 4 and 5) | off | A motion sensor, its range and sensitivity. See [Sensors](Sensors.md#ultrasound-motion). |
-| **Ambient temperature** (Echo 4, Echo Dot 5) | off | "Ambient temperature". See [Sensors](Sensors.md#ambient-temperature). |
-| **Audio jack** (every Echo with a 3.5 mm jack: all but the Echo Dot 5) | off | "Audio jack", a plug sensor. See [Sensors](Sensors.md#audio-jack). |
+| **Ambient temperature** (Echo 4, Echo Dot 5 with or without clock) | off | "Ambient temperature". See [Sensors](Sensors.md#ambient-temperature). |
+| **Audio jack** (every Echo with a 3.5 mm jack: all but the Echo Dot 5, with or without clock) | off | "Audio jack", a plug sensor. See [Sensors](Sensors.md#audio-jack). |
 | **Bluetooth proxy** | on | No entities: Home Assistant's Bluetooth scanner for this Echo. See [below](#bluetooth-proxy). |
-| **Bluetooth audio from phones** (Music & Bluetooth page) | on | "Bluetooth pairing". See [Music from a phone](Music-from-a-phone.md). |
+| **Bluetooth audio from phones** (Music & Bluetooth page) | on | "Bluetooth pairing" and the button "Disconnect phones". See [Music from a phone](Music-from-a-phone.md). |
 | **Play on a Bluetooth speaker** (Music & Bluetooth page) | off | "Bluetooth speaker search", "Play on Bluetooth speaker", "Bluetooth speaker", "Bluetooth speaker delay". See [Bluetooth speaker](Bluetooth-speaker.md). |
 | **Drop In** | on | "Drop In", "Drop In with", "End Drop In", "Drop In result", and the action `drop_in`. See [Drop In](Drop-In.md#in-home-assistant). |
 | **Phone calls over Bluetooth** | off | "Phone call", "Phone caller", "Phone", "Phone call waiting", the buttons "Answer phone call", "End phone call", "Take the phone call here", "Switch phone call", and the action `phone_call`. See [Phone calls](Phone-calls.md#in-home-assistant). |
@@ -126,7 +127,7 @@ Home Assistant icon beside their name there. Among those Home Assistant does not
 | **Timer sound**: Alexa's timer tone, its alarm tone, a beep, or a sound of your own | Voice › Timers | Alexa timer | [Timers](Timers.md) |
 | **Bluetooth announcements** and **Announcement language** | Music & Bluetooth › Announcements | | [Music from a phone](Music-from-a-phone.md) |
 | **Music Assistant without pairing**: off, only Sendspin servers paired with the token may play | Music & Bluetooth › Music Assistant | off | [Music and volume](Music-and-volume.md) |
-| **Speaker gain**, **Music ducking**, **Even volume steps** | Sound | | [Music and volume](Music-and-volume.md) |
+| **Speaker gain**, **Music ducking**, **Even volume steps**, **Volume button step** | Sound | | [Music and volume](Music-and-volume.md) |
 | **Check HTTPS certificates** | System › This Echo | on | [Home Assistant on HTTPS](Music-and-volume.md#home-assistant-on-https) |
 | **Online updates** (the channel) | System › This Echo | off | [Updates](Updates.md) |
 | **Debug access** (adb over Wi-Fi) | System › When something is wrong | | [adb over Wi-Fi](Advanced.md#adb-over-wi-fi) |

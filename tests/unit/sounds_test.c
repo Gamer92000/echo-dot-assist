@@ -23,9 +23,11 @@ static const struct board_sound zipped[] = {
     { "state_privacy_mode_on", NULL, "res/raw/stored.wav" },
     { "state_privacy_mode_off", NULL, "res/raw/deflated.wav" },
     { "state_volume_adjust_tone", NULL, "res/raw/missing.mp3" },
+    { "system_alerts_melodic_02", NULL, "res/raw/system_alerts_melodic_02.mp3" },
+    { "system_alerts_melodic_01", NULL, "res/raw/system_alerts_melodic_01.mp3" },
     { NULL, NULL, NULL },
 };
-static struct board_sound table[5];
+static struct board_sound table[sizeof zipped / sizeof zipped[0]];
 const struct board board = { .earcon_dir = dir, .earcon_zip = table };
 
 int main(int argc, char **argv)
@@ -43,6 +45,10 @@ int main(int argc, char **argv)
     check(!sound_get(SND_BT_ON, &pcm, &n, &rate), "a sound in neither: none (the built-in tone then)");
     check(sound_present(SND_WAKE) && sound_present(SND_MICS_OFF) && !sound_present(SND_BT_ON), "present: in earcon_dir, in a zip, in neither");
     check(!sound_present(SND_MICS_ON) && !sound_present(SND_VOLUME), "not present: a deflated entry, an entry its zip does not have (the zip is there)");
+
+    check(sound_present(SND_TIMER) && sound_get(SND_TIMER, &pcm, &n, &rate) && n && rate == 48000,
+          "timer: shortened raw resource path resolved for the page and playback");
+    check(!sound_present(SND_ALARM) && !sound_get(SND_ALARM, &pcm, &n, &rate), "alarm: no matching resource key");
 
     /* 0.1 s of 16-bit mono at 48 kHz, as the page makes it */
     unsigned char w[44 + 9600]; char err[200];

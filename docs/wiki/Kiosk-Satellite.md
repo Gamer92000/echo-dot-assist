@@ -54,7 +54,7 @@ Once the app is installed, four rows appear on the settings page under **System 
 | Setting | Default | What it does |
 |---|---|---|
 | **Kiosk Satellite internet access** | on | Only that app gets out to the internet, for its updates and outside pages. Off: your network only. |
-| **Kiosk Satellite microphone** | off | For an app plugin that talks, such as a doorbell. In the plugin pick "Voice communication": "Automatic" and the other sources give silence. The wake word keeps working during such a call. |
+| **Kiosk Satellite microphone** | off | For an app plugin that talks, such as a doorbell. In the plugin pick "Voice communication": "Automatic" and the other sources give silence. The wake word keeps working during such a call. Tried on the Echo Show 8 (2nd gen); on the other Shows it is new and untried. |
 | **Kiosk Satellite camera** | off | Needed to scan a QR code on the Echo. The Home Assistant token can also be pasted from a PC at `http://<echo-ip>:2324`. |
 | **Kiosk Satellite DLNA renderer** | off | Phones and media servers on your network find the app's DLNA renderer and play on the Echo. |
 

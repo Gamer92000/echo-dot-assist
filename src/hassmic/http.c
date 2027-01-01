@@ -32,12 +32,14 @@
 #include <sys/socket.h>
 #include <unistd.h>
 #include "net.h"
+#include "media_ca.h"
 #include "tls.h"
 
 #define SLICE_MS   250                  /* the longest wait between looks at STOP and the clocks */
-#define LINE_MAX_  8192                 /* a header line kept (longer ones are read and dropped: we need none of them) */
+#define LINE_MAX_  (HTTP_URL_MAX + 64)   /* a header line kept (longer ones are read and dropped: we need none of them but
+                                         * a Location, which may be as long as any address taken) */
 #define HEAD_MAX   (64 << 10)           /* all of a response's header lines */
-#define URL_MAX    2048
+#define URL_MAX    HTTP_URL_MAX
 
 /* ---------------------------------------------------------------- addresses */
 
@@ -96,7 +98,7 @@ static int url_parse(const char *s, struct url *u, char *err, size_t cap)
 /* RFC 3986 5.2.4: "." and ".." segments of a path taken out, in place (the path up to its query; the rest kept) */
 static void dot_segments(char *p)
 {
-    size_t end = strcspn(p, "?#"); char tail[2048], *o = p; const char *i = p;
+    size_t end = strcspn(p, "?#"); char tail[URL_MAX], *o = p; const char *i = p;
     if (end >= sizeof tail || strlen(p + end) >= sizeof tail) return;      /* (url_parse refuses such lengths anyway) */
     snprintf(tail, sizeof tail, "%s", p + end);
     p[end] = 0;
@@ -120,7 +122,7 @@ static void dot_segments(char *p)
 static int url_join(const struct url *base, const char *loc, char *out, size_t cap)
 {
     const char *scheme = base->https ? "https" : "http";
-    char path[2048]; int n;
+    char path[URL_MAX]; int n;
     /* another scheme (ftp:, data:, mailto:): no redirect of ours; read as a path it would go to this server with its
      * headers.  RFC 3986 3.1: ALPHA *( ALPHA / DIGIT / "+" / "-" / "." ) ":" before any "/", "?" or "#" */
     {   size_t k = 0;
@@ -155,8 +157,19 @@ static int url_join(const struct url *base, const char *loc, char *out, size_t c
 #define TICK_MS 250
 #define TICKS   256
 
+/* The URL's host is the one MEDIA_CA is for, however either is written: an IPv6 address has several spellings, a name may
+ * end in a dot.  A miss would not only fail: with VERIFY 0 the address meant to be checked would take any certificate */
+static int media_host(const char *url, const char *set)
+{
+    unsigned char a[16], b[16]; size_t n = strlen(url);
+    if (inet_pton(AF_INET6, url, a) == 1 && inet_pton(AF_INET6, set, b) == 1) return !memcmp(a, b, 16);
+    if (n && url[n - 1] == '.') n--;
+    return strlen(set) == n && !strncasecmp(url, set, n);
+}
+
 struct run {
     struct http *r;
+    struct mbedtls_x509_crt *ca;
     long long deadline;                 /* the whole's, 0 none */
     long long start;                    /* when it began (the window counts from there) */
     long long tick;                     /* the newest quarter second in ticks[] */
@@ -208,53 +221,44 @@ static int slice(struct run *x)                         /* the next wait's lengt
 
 struct conn { int fd; struct tls *t; unsigned char buf[16384]; size_t off, have; int eof; char line[LINE_MAX_]; };
 
-static int connect_one(struct run *x, const struct sockaddr *a, socklen_t al, int family)
+static const char *run_over(void *arg) { struct run *x = arg; return clocks(x) ? x->err : NULL; }
+
+/* the first of LIST to connect, or -1 and each one's failure in TRIED */
+static int connect_first(struct run *x, const struct addrinfo *list, char *tried, size_t cap)
 {
-    int fd = x->r->lan ? socket(family, SOCK_STREAM | SOCK_CLOEXEC, 0) : net_socket(family, SOCK_STREAM | SOCK_CLOEXEC, 0);
-    if (fd < 0) { snprintf(x->err, x->cap, "socket: %s", strerror(errno)); return -1; }
-    fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
-    if (!connect(fd, a, al)) return fd;
-    if (errno != EINPROGRESS) { snprintf(x->err, x->cap, "connect: %s", strerror(errno)); close(fd); return -1; }
-    long long until = tls_now_ms() + (x->r->connect_s > 0 ? x->r->connect_s : 30) * 1000LL;
-    for (;;) {
-        if (clocks(x)) { close(fd); return -1; }
-        long long left = until - tls_now_ms();
-        if (left <= 0) { snprintf(x->err, x->cap, "connect: no answer within %d s", x->r->connect_s > 0 ? x->r->connect_s : 30); close(fd); return -1; }
-        struct pollfd p = { .fd = fd, .events = POLLOUT }; int s = slice(x);
-        int r = poll(&p, 1, left < s ? (int)left : s);
-        if (r < 0 && errno != EINTR) { snprintf(x->err, x->cap, "connect: %s", strerror(errno)); close(fd); return -1; }
-        if (r > 0) {
-            int e = 0; socklen_t el = sizeof e;
-            if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &e, &el) || e) { snprintf(x->err, x->cap, "connect: %s", strerror(e ? e : errno)); close(fd); return -1; }
-            return fd;
-        }
-    }
+    return net_first(list, &(struct net_try){ .timeout_s = x->r->connect_s > 0 ? x->r->connect_s : 30, .lan = x->r->lan,
+                                              .over = run_over, .arg = x }, tried, cap);
 }
 
 static int conn_open(struct run *x, const struct url *u, struct conn *c)
 {
-    struct addrinfo hints = { 0 }, *ai = NULL, *p; struct sockaddr_in sin = { 0 }; int fd = -1, one = 1;
+    struct addrinfo hints = { 0 }, *ai = NULL; struct sockaddr_in sin = { 0 }; int fd = -1, one = 1; char tried[400] = "";
     size_t hl = strlen(u->host);
     c->fd = -1; c->t = NULL; c->off = c->have = 0; c->eof = 0;
     if (hl > 6 && !strcasecmp(u->host + hl - 6, ".local")) {    /* homeassistant.local: mDNS first */
         unsigned a = mdns_resolve4(u->host);
         if (clocks(x)) return -1;
         if (a) { sin.sin_family = AF_INET; sin.sin_port = htons((unsigned short)atoi(u->port)); sin.sin_addr.s_addr = a;
-                 fd = connect_one(x, (struct sockaddr *)&sin, sizeof sin, AF_INET); }
+                 fd = connect_first(x, &(struct addrinfo){ .ai_family = AF_INET, .ai_addr = (struct sockaddr *)&sin, .ai_addrlen = sizeof sin }, tried, sizeof tried); }
         if (fd < 0 && x->why == HTTP_CANCELLED) return -1;
     }
     if (fd < 0) {                       /* (also a ".local" nobody answered for: some DNS servers serve it) */
         hints.ai_socktype = SOCK_STREAM;
         int g = getaddrinfo(u->host, u->port, &hints, &ai);
         if (clocks(x)) { if (ai) freeaddrinfo(ai); return -1; }
-        if (g) { snprintf(x->err, x->cap, "cannot resolve %s: %s", u->host, gai_strerror(g)); return -1; }
-        /* every address in turn: an unreachable one (a global IPv6 behind the egress lock) must not hide one that works */
-        for (p = ai; p && fd < 0; p = p->ai_next) {
-            fd = connect_one(x, p->ai_addr, p->ai_addrlen, p->ai_family);
-            if (fd < 0 && (x->why == HTTP_CANCELLED || (x->deadline && tls_now_ms() >= x->deadline))) break;
+        if (g) {                        /* a ".local" mDNS found and that refused: its failure first (DNS rarely knows one) */
+            if (tried[0]) snprintf(x->err, x->cap, "%s:%s: %s; DNS: %s", u->host, u->port, tried, gai_strerror(g));
+            else snprintf(x->err, x->cap, "cannot resolve %s: %s", u->host, gai_strerror(g));
+            return -1;
         }
+        /* each address's failure is said, by its kind (net_addr_kind), not only the last's (issue #378: "connect: No
+         * route to host" alone said neither which address failed so nor what the others answered) */
+        fd = connect_first(x, ai, tried, sizeof tried);
         freeaddrinfo(ai);
-        if (fd < 0) { char e[200]; snprintf(e, sizeof e, "%s", x->err); snprintf(x->err, x->cap, "%s:%s: %s", u->host, u->port, e); return -1; }
+        if (fd < 0) {
+            if (x->why == HTTP_CANCELLED) snprintf(tried, sizeof tried, "%s", x->err);   /* (x->err is the target) */
+            snprintf(x->err, x->cap, "%s:%s: %s", u->host, u->port, tried); return -1;
+        }
     }
     setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
     c->fd = fd;
@@ -262,7 +266,7 @@ static int conn_open(struct run *x, const struct url *u, struct conn *c)
         long long until = tls_now_ms() + (x->r->connect_s > 0 ? x->r->connect_s : 30) * 1000LL;
         if (x->deadline && x->deadline < until) until = x->deadline;
         char e[300];
-        if (!(c->t = tls_open(fd, u->host, x->r->verify, until, x->r->stop, e, sizeof e))) {
+        if (!(c->t = tls_open(fd, u->host, x->r->verify || x->r->media_local, x->ca, until, x->r->stop, e, sizeof e))) {
             if (x->r->stop && atomic_load(x->r->stop)) x->why = HTTP_CANCELLED;
             snprintf(x->err, x->cap, "%s", e);
             close(fd); c->fd = -1; return -1;
@@ -378,8 +382,12 @@ static int read_head(struct run *x, struct conn *c, struct answer *a)
                 size_t k = strlen(v);
                 if (k >= 7 && !strcasecmp(v + k - 7, "chunked")) a->chunked = 1;
                 else { snprintf(x->err, x->cap, "a transfer coding this client does not read: %.40s", v); return -1; }
-            } else if (!strcasecmp(line, "location"))
-                a->location_cut = cut || snprintf(a->location, sizeof a->location, "%s", v) >= (int)sizeof a->location;
+            } else if (!strcasecmp(line, "location")) {
+                /* kept even when the line was cut, which is then the refusal: "cut || snprintf" left it empty, and a
+                 * 3xx with no Location is the final answer (a redirect too long passed for a body of none) */
+                int over = snprintf(a->location, sizeof a->location, "%s", v) >= (int)sizeof a->location;
+                a->location_cut = cut || over;
+            }
         }
         if (a->status >= 200 || a->status == 101) return 0;
     }
@@ -486,13 +494,20 @@ static int exchange(struct http *r, char *err, size_t cap, struct conn *c)
     const char *method = r->method ? r->method : r->body ? "POST" : "GET";
     int with_body = r->body != NULL;
     char host0[256], port0[8];
-    err[0] = 0; r->status = 0;
+    err[0] = 0; r->status = r->media_local = 0;
     x.deadline = r->total_s > 0 ? tls_now_ms() + r->total_s * 1000LL : 0;
     x.start = tls_now_ms();
     for (const char *const *h = r->headers; h && *h; h++)
         if (bad_header(*h)) { snprintf(err, cap, "a header with a control character in it"); return HTTP_FAILED; }
     if (url_parse(r->url, &u, err, cap)) return HTTP_FAILED;
     if (r->plain && u.https) { snprintf(err, cap, "only http:// here"); return HTTP_FAILED; }
+    /* Scope the local root to the initial media origin, like the caller's headers. Keep checking
+     * certificates after a redirect, but use system roots once the request leaves that origin. */
+    if (u.https && r->media_ca && r->media_ca->crt &&
+        media_host(u.host, r->media_ca->host) && !strcmp(u.port, r->media_ca->port)) {
+        x.ca = r->media_ca->crt;
+        r->media_local = 1;
+    }
     snprintf(host0, sizeof host0, "%s", u.host); snprintf(port0, sizeof port0, "%s", u.port); origin_https = u.https;
     for (;;) {
         x.up = 0;
@@ -510,7 +525,7 @@ static int exchange(struct http *r, char *err, size_t cap, struct conn *c)
             struct url nu; char e[160];
             if (url_parse(next, &nu, e, sizeof e)) { snprintf(err, cap, "a redirect to a bad address: %s", e); return HTTP_FAILED; }
             if (r->plain && nu.https) { snprintf(err, cap, "a redirect away from the local network refused"); return HTTP_FAILED; }
-            if (r->redirect_https && !nu.https) { snprintf(err, cap, "a redirect to plain http:// refused"); return HTTP_FAILED; }
+            if ((r->redirect_https || r->media_local) && !nu.https) { snprintf(err, cap, "a redirect to plain http:// refused"); return HTTP_FAILED; }
             /* (HEAD stays HEAD on a 303: RFC 9110 15.4.4) */
             if ((a.status == 303 && strcmp(method, "HEAD")) || ((a.status == 301 || a.status == 302) && !strcmp(method, "POST"))) { method = "GET"; with_body = 0; }
             /* another origin: none of the caller's headers (tokens; or meant for the first server alone), and no body
@@ -520,6 +535,7 @@ static int exchange(struct http *r, char *err, size_t cap, struct conn *c)
             int same = nu.https == origin_https && !strcasecmp(nu.host, host0) && !strcmp(nu.port, port0);
             if (!same && with_body) { snprintf(err, cap, "a redirect that would take the request's body to another server refused"); return HTTP_FAILED; }
             headers = headers && same;
+            if (!same) x.ca = NULL;
             u = nu;
             continue;
         }

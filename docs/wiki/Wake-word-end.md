@@ -50,7 +50,8 @@ about it.
 6. **Home Assistant takes it from there**: its speech detector decides when you have finished, speech-to-text writes
    down what it got.
 
-The log says what the Echo found, every time ("Pryon" is Amazon's wake word engine). Which model it used:
+With **Requests and wake words in detail** on (System page, **What the log keeps**), the log says what the Echo
+found, every time ("Pryon" is Amazon's wake word engine). Which model it used:
 
 ```
 wake: alexa aligned by .../alexa-de-DE.wa (de-DE spoken)
@@ -133,8 +134,34 @@ commands: one-word commands ("on", "off", "an") are too short for Home Assistant
 with the wake word in front it heard 334 of 335 commands under 0.6 s in a test.
 
 The Echo still handles what it handles itself: "Alexa, stop" as a transcript still stops a ringing timer or music,
-and "Alexa" with nothing after it still ends quietly. The log says `wake: the wake word sent too, from -670 ms relative to
-its end (the command from ...)`.
+and "Alexa" with nothing after it still ends quietly. With **Requests and wake words in detail** on, the log says
+`wake: the wake word sent too, from -670 ms relative to its end (the command from ...)`.
+
+**A pause after the wake word.** Home Assistant's speech detector hears the wake word as the start of your command,
+and from then on it ends the request after 0.7 seconds of quiet. "Alexa", a breath of a second, "wie spät ist es"
+used to end in the breath: speech-to-text got "Alexa" alone
+([issue #349](https://github.com/Gamer92000/echo-dot-assist/issues/349)). Now the Echo shortens such a pause to
+about half a second. Nothing is moved: the wake word, the pause and your command go in the order you said them, and
+only quiet is left out. This needs no guess about where the word ends. Every 10 ms of the pause gets a score for how
+likely it is voice, from its level against the room's own noise and, on the Echo Dots, from Amazon's own speech
+detector. Anything that may be voice goes as it was, and so does everything within 0.2 seconds after it and 0.25
+seconds before it: the fading end of the wake word and the soft start of a command ("s", "sch", the closure before a
+"p") are kept whole. Of clear quiet, nearly all is left out; in between, less. Only a pause that begins within 0.2
+seconds of the wake word's end is shortened, so the quiet after a short command said in one breath ("Alexa, on") is
+left alone: that quiet is how Home Assistant knows you are done.
+
+Measured on our test recordings with the Echo's own answers for where the wake word ends: of 1427 requests with a
+pause, 1233 were shortened, and nothing left out was nearer than 120 ms to the wake word or 109 ms to the command. Of
+2776 said in one breath, 3 were shortened: in each the wake word's end was found after the command, and Home
+Assistant ended the request up to 2.5 seconds later than it would have; nothing was cut. In Home Assistant's own
+speech detector, of 100 requests with a 1.2 second pause 62 ended in the pause before, none now; with a 0.8 second
+pause 9 before, none now. When Home Assistant checks the wake word itself (above) it leaves the word out before its
+detector, and nothing is shortened.
+
+Not with the wake sound On: it starts 0.2 to 0.3 seconds after the word, inside the pause. The Echo cannot tell the
+sound's echo from you talking over it, so it counts the sound as voice, and a pause with the sound in it stays as it
+was. With the wake sound on Automatic or Off it works. Automatic plays its tone after a second of quiet; Home Assistant
+gets silence for it, and the pause is shortened through it, for up to 5 seconds after the tone began.
 
 **What it costs, and how to avoid that:** Home Assistant's built-in sentences expect the command alone, so on their
 own they do not recognise "Alexa, turn on the light". An AI (LLM) conversation agent understands it without

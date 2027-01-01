@@ -10,7 +10,10 @@
  * (checked on the Echo: a one-frame animation became a 24-frame pulse in place).  Only the process holding the LED
  * manager's session may call it, and that is ledcontroller: a second client's init resets its session.  So it runs in
  * there: a thread serving an abstract socket (up to 4 clients, a thread each) "@hassmic-led" (SOCK_SEQPACKET), one request a datagram,
- * "<name>\0<animation_bin>", the answer the call's result as text; "?leds\0" reads back what the LEDs show.
+ * "<name>\0<animation_bin>", the answer the call's result as text; "?leds\0" reads back what the LEDs show,
+ * "?up\0" whether the LED manager runs (one LED read: 0, or -25 not initialised).
+ *
+ * It also ends ledcontroller where the LED manager did not start (aceLedMgr_init below, issue #424).
  *
  * Guarded: a peer of uid HASSMIC_LED_UID only (root's main.sh gives the daemon's; SO_PEERCRED), names "hassmic_..." only
  * (stock's are never changed), and the data checked as the HAL and the SCP will walk it (ring.c acs_encode makes it:
@@ -76,6 +79,24 @@ static int (*real_start)(const char *, const void *);
 static int (*real_stop)(const char *);
 static int (*real_stop_all)(void);
 static const char *live_slot(int k) { return k ? LIVE_B : LIVE; }
+
+/* An init that failed for good leaves ledcontroller running with a dark ring ("led_interface_hal_initialized = 0.
+ * Bailing out"), and every later call answers -25, not initialised (an Echo Dot 5 after a power-up, issue #424).  So the
+ * process ends here, and root's ledc_watch (main.sh) starts it again, a few times before init's own ledcontroller runs.
+ * For good: the HAL (libacehal_led_interface.so led_initAnimation, disassembled) calls it again itself after a -1, five
+ * times 2 s apart, and gives up at the first other error; those tries stay its own.  -26, already initialised, is a
+ * session that works.  _exit: no destructors of a half-started HAL */
+#define INIT_TRIES 6
+int aceLedMgr_init(void *data)
+{
+    static int tries;                           /* one after the other: the HAL's loop */
+    int (*real)(void *) = (int (*)(void *))dlsym(RTLD_NEXT, "aceLedMgr_init");
+    int rc = real ? real(data) : -1003;
+    if (!rc || rc == -26) { tries = 0; return rc; }
+    if (rc == -1 && ++tries < INIT_TRIES) return rc;
+    __android_log_print(ANDROID_LOG_ERROR, TAG, "aceLedMgr_init: %d, ledcontroller ends to be started again", rc);
+    _exit(1);
+}
 
 int aceLedMgr_startAnimationWithConfig(const char *name, const void *cfg)
 {
@@ -158,6 +179,10 @@ static void *client(void *arg)
         size_t nl = strnlen((char *)m, (size_t)k);
         int rc, w; char r[160];
         if (nl < (size_t)k && !strcmp((char *)m, "?leds")) w = leds_reply(r, sizeof r);
+        else if (nl < (size_t)k && !strcmp((char *)m, "?up")) {
+            unsigned char st[8] = { 0 };
+            w = snprintf(r, sizeof r, "%d", get_state ? get_state(0, st) : -1003);
+        }
         else {
             if (nl >= (size_t)k || nl > 30 || strncmp((char *)m, "hassmic_", 8) || !strcmp((char *)m, LIVE_B)) rc = -1001;   /* LIVE_B: the swap's */
             else if (!valid(m + nl + 1, (size_t)k - nl - 1)) rc = -1002;

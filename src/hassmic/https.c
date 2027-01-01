@@ -10,11 +10,13 @@
  *
  * The certificate is checked by default (system CAs, and the name).  With HTTPS on, Home Assistant hands out no URL by
  * IP address (get_url: allow_ip false), so a public certificate passes as long as the Echo reaches that name; a
- * self-signed one does not: setting "https_verify" off accepts any certificate (the page says what that costs).
+ * self-signed one does not. A configured media origin always uses its own CA, even with "https_verify" off.
  */
 #include "logread.h"
 #include "https.h"
 #include "http.h"
+#include "media_ca.h"
+#include "tls.h"
 #include <errno.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -39,7 +41,7 @@ struct https_stream {
     atomic_int stop;                    /* http_run checks this during its waits */
     long long length;                   /* published with state */
     atomic_int failed;                  /* published before the reader sees EOF */
-    char url[1024];
+    char url[HTTP_URL_MAX];
 };
 
 static void put(struct https_stream *x)
@@ -77,24 +79,48 @@ static int on_data(void *arg, const void *d, size_t len)
     return 0;
 }
 
+int media_wait_s(void)
+{
+    const char *e = getenv("HASSMIC_MEDIA_WAIT"); int s = e ? atoi(e) : 0;
+    return s > 0 ? s : 15;
+}
+
 static void *run(void *arg)
 {
-    struct https_stream *x = arg; char err[300];
+    struct https_stream *x = arg; char err[700];
     /* TTS may still be rendering. There is no total deadline for play_media. */
     int plain = !strncasecmp(x->url, "http://", 7);
     struct http r = { .url = x->url, .agent = "hassmic/" VERSION, .plain = plain, .redirects = plain ? 0 : 5,
-                      .verify = https_verify(-1), .connect_s = plain ? 4 : 10, .low_s = 15, .low_bytes = 1,
+                      .verify = https_verify(-1), .connect_s = plain ? 4 : 10, .low_s = media_wait_s(), .low_bytes = 1,
                       .stop = &x->stop, .head = on_head, .data = on_data, .arg = x };
-    int rc = http_run(&r, err, sizeof err);
+    struct media_ca ca = { .crt = NULL };
+    const char *why = plain ? NULL : media_ca_load(&ca);
+    int rc = HTTP_FAILED;
+    if (why) snprintf(err, sizeof err, "%s", why);
+    else { if (!plain) r.media_ca = &ca; rc = http_run(&r, err, sizeof err); }
+    tls_ca_free(ca.crt);
     pthread_mutex_lock(&x->m);
     int cancelled = rc == HTTP_CANCELLED || (rc == HTTP_ENDED && atomic_load(&x->stop));
     int began = x->state == 1;
     pthread_mutex_unlock(&x->m);
-    if (!cancelled && x->code)                       /* (an address with its token: logread.h) */
-        log_private("media: %s: HTTP %d", x->url, x->code);
-    else if (!cancelled && rc && !(rc == HTTP_ENDED && began))
-        log_private("media: %s: %s%s", x->url, err,
-                http_cert_refused(err) ? " (the settings page's \"Check HTTPS certificates\" off accepts it)" : "");
+    if (!cancelled && x->code)                                    /* (an address with its token: logread.h) */
+        log_private("media: %.900s: HTTP %d", x->url, x->code);     /* (cut: the log's line holds 1900 bytes, the
+                                                                       * reason after the address must stay in it) */
+    else if (!cancelled && rc && !(rc == HTTP_ENDED && began))    /* ended by the reader once the body came: it stopped it */
+    {   /* (http.c's and tls.c's errors name the host: kept out, the reason kept; a redirect's other host aside) */
+        char h[256] = "", e2[800]; const char *u = strstr(x->url, "://"); size_t n = 0;
+        if (u) {                                    /* the authority's host: past user:pass@, an [IPv6] without its brackets
+                                                     * (the errors name the address bare) */
+            u += 3; size_t a = strcspn(u, "/?#");
+            for (size_t i = 0; i < a; i++) if (u[i] == '@') { u += i + 1; a -= i + 1; i = (size_t)-1; }
+            if (a && u[0] == '[') for (u++, a--; n < a && u[n] != ']' && n + 1 < sizeof h; n++) h[n] = u[n];
+            else for (; n < a && u[n] != ':' && n + 1 < sizeof h; n++) h[n] = u[n];
+        }
+        h[n] = 0;
+        log_private("media: %.900s: %-s%-s", x->url, log_unnamed(e2, sizeof e2, err, h),
+                !http_cert_refused(err) ? "" : r.media_local ? " (this address is always checked: \"Home Assistant media\" on the settings page)"
+                : " (the settings page's \"Check HTTPS certificates\" off accepts it; a CA of your own: \"Home Assistant media\" there)");
+    }
     pthread_mutex_lock(&x->m);
     if (!x->state) { x->state = -1; pthread_cond_signal(&x->c); }
     atomic_store(&x->failed, !cancelled && rc != 0 && rc != HTTP_ENDED);
@@ -109,7 +135,8 @@ int https_open(const char *url, struct https_stream **out)
 {
     int sv[2]; struct https_stream *x = calloc(1, sizeof *x); pthread_t t; pthread_attr_t at;
     if (!x) return -1;
-    if (strlen(url) >= sizeof x->url) { log_private("media: an address too long: %.200s...", url); free(x); return -1; }
+    /* (proto_esphome.c refuses a longer one before it gets here: its buffers are this size) */
+    if (strlen(url) >= sizeof x->url) { log_private("media: an address of %zu bytes, longer than the %d taken: %.200s...", strlen(url), HTTP_URL_MAX - 1, url); free(x); return -1; }
     if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sv)) { free(x); return -1; }
     pthread_mutex_init(&x->m, NULL); pthread_cond_init(&x->c, NULL);
     atomic_init(&x->stop, 0);

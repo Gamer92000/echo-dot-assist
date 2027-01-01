@@ -34,6 +34,7 @@
 #define _GNU_SOURCE                     /* accept4 on the PC */
 #include "btout.h"
 #include "logread.h"
+#include "monocond.h"
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -71,7 +72,7 @@ enum { CMD_CHECK_READY = 1, CMD_START, CMD_STOP, CMD_SUSPEND, CMD_GET_AUDIO_CONF
 static long long us(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (long long)t.tv_sec * 1000000 + t.tv_nsec / 1000; }
 
 static pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t cv = PTHREAD_COND_INITIALIZER;
+MONO_COND(cv)
 /* m: */
 static int ready, streaming, start_failed, cfg_gen;     /* a2dp.c's stream state; its configuration's generation */
 static uint64_t ready_addr; static char ready_name[80]; static int bitpool; static unsigned per_packet;
@@ -85,8 +86,6 @@ static int qh, qn; static long dropped;
 static atomic_int hal_started, routed, keep_awake, idle_tone, abs_live;   /* abs_live: the Echo's volume is the speaker's */
 
 /* ---------------------------------------------------------------- route */
-
-static void deadline_s(struct timespec *ts, int s) { clock_gettime(CLOCK_REALTIME, ts); ts->tv_sec += s; }
 
 /* One change at a time, in an order that never plays loud: the Echo's own volume comes back (and the mixer down from
  * full scale) before the route goes back to the Echo's speaker; the speaker's volume takes over only once routed.  A
@@ -103,7 +102,7 @@ static void *route_thread(void *arg)
             int off = routed_now && (!want_route || want_addr != routed_addr), on = !routed_now && want_route;
             int mode = routed_now && !off ? (want_abs ? SPEAKER_ABSOLUTE : SPEAKER_MIXER) : SPEAKER_NONE;
             if (off || (on && !failed) || (routed_now && !off && mode != mode_now) || (routed_now && recheck)) break;
-            struct timespec ts; deadline_s(&ts, failed ? RETRY_S : CHECK_S);
+            struct timespec ts = mono_in((failed ? RETRY_S : CHECK_S) * 1000L);
             if (pthread_cond_timedwait(&cv, &m, &ts) == ETIMEDOUT) { if (failed) failed = 0; else if (routed_now) recheck = 1; }
         }
         int off = routed_now && (!want_route || want_addr != routed_addr);
@@ -300,7 +299,7 @@ static void *hal_thread(void *arg)
         if (idle != gen) {
             gen = idle; atomic_store(&idle_tone, idle); hci_poke();      /* a2dp.c starts or suspends AVDTP by btout_want */
             if (idle) { since = us(); taken = 0; fill = 0; }
-            fprintf(stderr, "btout: %s\n", idle ? "keeping the speaker awake while the Echo plays" : "keep-awake tone stopped");
+            LOGT(LOG_BLUETOOTH, "btout: %s\n", idle ? "keeping the speaker awake while the Echo plays" : "keep-awake tone stopped");
         }
         /* the pace: what 44.1 kHz stereo s16 has delivered since the data socket opened (or the tone started).  Fallen
          * far behind (the mixer paused): start counting again rather than drain it in a burst */
@@ -316,7 +315,7 @@ static void *hal_thread(void *arg)
         }
         if (p[1].revents & POLLIN) {
             int fd = accept4(ld, NULL, NULL, SOCK_CLOEXEC);
-            if (fd >= 0) { if (data >= 0) close(data); data = fd; since = us(); taken = 0; fill = 0; fprintf(stderr, "btout: mixer playing\n"); }
+            if (fd >= 0) { if (data >= 0) close(data); data = fd; since = us(); taken = 0; fill = 0; LOGT(LOG_BLUETOOTH, "btout: mixer playing\n"); }
         }
         if (ctrl >= 0 && p[2].revents) {
             unsigned char c;
@@ -328,7 +327,7 @@ static void *hal_thread(void *arg)
         }
         if (data >= 0 && p[3].revents) {
             ssize_t n = recv(data, (char *)pcm + fill, sizeof pcm - fill, 0);
-            if (n <= 0) { close(data); data = -1; fprintf(stderr, "btout: mixer stopped\n"); continue; }
+            if (n <= 0) { close(data); data = -1; LOGT(LOG_BLUETOOTH, "btout: mixer stopped\n"); continue; }
             fill += n; taken += n; got += n;
             if (fill < sizeof pcm) continue;
             fill = 0;
@@ -340,7 +339,8 @@ static void *hal_thread(void *arg)
         }
         if (us() - stat > 60000000LL) {             /* peak: whether the mixer sends more than its keep-alive silence */
             pthread_mutex_lock(&m); long d = dropped; dropped = 0; int s = streaming; pthread_mutex_unlock(&m);
-            if ((s && !gen) || d) fprintf(stderr, "btout: %lld bytes/s from the mixer, peak %d, %ld packets dropped\n", got * 1000000LL / (us() - stat), peak, d);
+            /* (packets dropped: always, the speaker's sound broke up; the rest is detail) */
+            if (d || (s && !gen && log_on(LOG_BLUETOOTH))) fprintf(stderr, "btout: %lld bytes/s from the mixer, peak %d, %ld packets dropped\n", got * 1000000LL / (us() - stat), peak, d);
             stat = us(); got = 0; peak = 0;
         }
     }
@@ -372,7 +372,7 @@ void btout_ready(uint64_t addr, const char *name, int bp, unsigned mtu)
     cfg_gen++; qn = 0;
     want_route = route_on; want_addr = addr; pthread_cond_signal(&cv);
     pthread_mutex_unlock(&m);
-    log_private("btout: \"%s\": SBC bitpool %d, %u frames per packet", name, bp, per_packet);
+    LOGT_PRIVATE(LOG_BLUETOOTH, "btout: \"%s\": SBC bitpool %d, %u frames per packet", name, bp, per_packet);
 }
 
 void btout_gone(void)

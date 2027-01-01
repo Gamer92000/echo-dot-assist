@@ -93,6 +93,7 @@ static size_t secure(uint8_t *f, size_t hl, size_t pn, const uint8_t key[16], in
 
 /* an APS frame secured by a peer: undone in place.  The payload's offset and length; -1 */
 static uint8_t used_key[16];            /* the link key the last frame unsealed with */
+static int used_kid;                    /* and the key id it named: which key made of it */
 static int unsecure(uint8_t *f, size_t n, size_t hl, uint64_t from, size_t *po, size_t *pn, uint64_t *sender)
 {
     if (hl + 5 > n) return -1;
@@ -121,7 +122,7 @@ static int unsecure(uint8_t *f, size_t n, size_t hl, uint64_t from, size_t *po, 
         copy[hl] = (uint8_t)((sc & ~7) | 5);
         if (!ccm_decrypt(k, nonce, copy, al, copy + al, n - al)) {
             memcpy(f, copy, n);
-            memcpy(used_key, keys[t], 16);
+            memcpy(used_key, keys[t], 16); used_kid = kid;
             *po = al; *pn = n - al - 4; *sender = src;
             return 0;
         }
@@ -394,7 +395,7 @@ int aps_send(int dst_mode, uint16_t dst, uint64_t dst_ieee, uint8_t dst_ep, uint
 
 /* a command frame, secured with the link key (kid) we share with peer, to dst: straight, or as the payload of a
  * tunnel to the router via (0xFFFF: none) */
-static void send_cmd(uint16_t dst, uint64_t peer, const uint8_t *c, size_t cn, int kid, const uint8_t *key, int nwk_secure, uint16_t via, int ext_dst)
+static void send_cmd(uint16_t dst, uint64_t peer, const uint8_t *c, size_t cn, int kid, const uint8_t *key, int nwk_secure, uint16_t via)
 {
     uint8_t f[110];
     f[0] = AF_CMD; f[1] = zb.aps_seq++;
@@ -410,14 +411,7 @@ static void send_cmd(uint16_t dst, uint64_t peer, const uint8_t *c, size_t cn, i
         return;
     }
     if (!nwk_secure) {
-        /* a key to a joiner: the NWK frame unsecured, its EUI-64 in the header, one hop (it is our child) */
-        uint8_t g[ZB_MAX_FRAME]; uint8_t *p = g;
-        p = wr16(p, (uint16_t)(0 | 2 << 2 | (ext_dst ? 1 << 11 : 0) | 1 << 12));
-        p = wr16(p, dst); p = wr16(p, zb.nwk); *p++ = 1; *p++ = zb.nwk_seq++;
-        if (ext_dst) p = wr64(p, peer);
-        p = wr64(p, zb.ieee);
-        memcpy(p, f, fl); p += fl;
-        nwk_deliver_unsecured(peer, dst, g, (size_t)(p - g));
+        nwk_deliver_key(peer, dst, f, fl);     /* a key to a joiner: the NWK frame unsecured, one hop */
         return;
     }
     nwk_send(dst, 0, f, fl, 1, 0, NULL, 0, NULL, NULL);
@@ -435,8 +429,8 @@ void aps_tc_joined(struct node *n, uint16_t parent, int rejoin)
     const uint8_t *key = n->has_key ? n->key : zb.tclk;
     LOG("aps: the network key to %016llx (%04x)%s%s", (unsigned long long)n->ieee, n->nwk,
         parent && parent != zb.nwk ? ", tunnelled through its parent" : "", rejoin ? ", rejoining" : "");
-    if (parent && parent != zb.nwk && parent != 0xFFFF) send_cmd(n->nwk, n->ieee, c, (size_t)(p - c), KID_TRANSPORT, key, 1, parent, 0);
-    else send_cmd(n->nwk, n->ieee, c, (size_t)(p - c), KID_TRANSPORT, key, 0, 0xFFFF, 1);
+    if (parent && parent != zb.nwk && parent != 0xFFFF) send_cmd(n->nwk, n->ieee, c, (size_t)(p - c), KID_TRANSPORT, key, 1, parent);
+    else send_cmd(n->nwk, n->ieee, c, (size_t)(p - c), KID_TRANSPORT, key, 0, 0xFFFF);
     if (!rejoin) n->fc_known = 0;
     dz_state_changed();
 }
@@ -498,7 +492,9 @@ static void request_key(uint64_t from, uint16_t src, const uint8_t *c, size_t n)
     if (d && d->has_key && (d->key_verified || d->key_preconf) && !memcmp(used_key, zb.tclk, 16)) return;   /* unsecure() never lets this by */
     if (!d) d = node_add(from, src);
     if (!d) return;
-    /* the transport is sealed with what the device has now: the key its request was sealed with (the global one,
+    /* a link key travels under the key-load key (4.4.1.5; the network key under the key-transport key): it went
+     * under that one until 2026-12-24, which a joiner that holds to the spec need not take (perhaps issue #389; our
+     * own joiner takes either, so no test saw it).  It is made of what the device has now: the key its request was sealed with (the global one,
      * its install code's, or one we gave it before); a fresh key every time it asks: the one it verifies counts */
     uint8_t old[16], k[16];
     memcpy(old, used_key, 16);
@@ -507,7 +503,7 @@ static void request_key(uint64_t from, uint16_t src, const uint8_t *c, size_t n)
     uint8_t r[1 + 1 + 16 + 8 + 8], *p = r;
     *p++ = AC_TRANSPORT_KEY; *p++ = KT_TCLK;
     memcpy(p, k, 16); p += 16; p = wr64(p, from); p = wr64(p, zb.ieee);
-    send_cmd(src, from, r, (size_t)(p - r), KID_TRANSPORT, old, 1, 0xFFFF, 0);
+    send_cmd(src, from, r, (size_t)(p - r), KID_LOAD, old, 1, 0xFFFF);
     d->has_key = 1; d->key_preconf = 0; d->key_verified = 0;
     LOG("aps: a link key of its own for %016llx", (unsigned long long)from);
     zb_save_soon();
@@ -525,7 +521,7 @@ static void verify_key(uint64_t sender, uint16_t src, const uint8_t *c, size_t n
     uint8_t r[11] = { AC_CONFIRM_KEY, st, KT_TCLK };
     wr64(r + 3, ieee);
     LOG("aps: %016llx verified its link key: %s", (unsigned long long)ieee, st ? "it does not hold" : "confirmed");
-    send_cmd(src, ieee, r, 11, KID_DATA, d && d->has_key ? d->key : zb.tclk, 1, 0xFFFF, 0);
+    send_cmd(src, ieee, r, 11, KID_DATA, d && d->has_key ? d->key : zb.tclk, 1, 0xFFFF);
     zb_save_soon();
 }
 
@@ -554,7 +550,7 @@ static void rotate_switch(void *unused)
     (void)unused;
     if (!rot.on) return;
     uint8_t c[2] = { AC_SWITCH_KEY, rot.seq };
-    send_cmd(NWK_BCAST_ALL, 0, c, 2, -1, NULL, 1, 0xFFFF, 0);
+    send_cmd(NWK_BCAST_ALL, 0, c, 2, -1, NULL, 1, 0xFFFF);
     rot.on = 0;
     nwk_switch_key(rot.key, rot.seq);
     dz_state_changed();
@@ -580,7 +576,7 @@ static void rotate_unicast(void *unused)
         struct node *n = &zb.nodes[rot.next];
         if (!n->used || !n->has_key || !n->authed || n->nwk >= 0xFFF8 || n->ieee == zb.ieee) continue;
         rotate_build(c, &cn, n->ieee);
-        send_cmd(n->nwk, n->ieee, c, cn, KID_TRANSPORT, n->key, 1, 0xFFFF, 0);
+        send_cmd(n->nwk, n->ieee, c, cn, KID_TRANSPORT, n->key, 1, 0xFFFF);
         rot.sent++; rot.next++;
         timer_at(now_ms() + 100, rotate_unicast, NULL);
         return;
@@ -598,7 +594,7 @@ int aps_rotate_key(void)
     rot.on = 1; rot.next = 0; rot.sent = 0; rot.begun = now_ms();
     uint8_t c[40]; size_t cn;
     rotate_build(c, &cn, 0);            /* to all, first */
-    send_cmd(NWK_BCAST_ALL, 0, c, cn, -1, NULL, 1, 0xFFFF, 0);
+    send_cmd(NWK_BCAST_ALL, 0, c, cn, -1, NULL, 1, 0xFFFF);
     LOG("aps: a new network key (sequence %u) to all; to each device by its own key next; the switch in %d s at the earliest", rot.seq, rotate_ms() / 1000);
     timer_at(now_ms() + 200, rotate_unicast, NULL);
     return 0;
@@ -626,7 +622,7 @@ void aps_request_tclk(void *unused)
     if (tc && tc->has_key && tc->key_verified) return;
     uint8_t c[2] = { AC_REQUEST_KEY, KT_TCLK };
     tclk_asked = 1;
-    send_cmd(0x0000, zb.tc_ieee, c, 2, KID_DATA, zb.tclk, 1, 0xFFFF, 0);
+    send_cmd(0x0000, zb.tc_ieee, c, 2, KID_DATA, zb.tclk, 1, 0xFFFF);
     timer_at(now_ms() + 8000, aps_request_tclk, NULL);           /* again, until a key holds (or 8 s after each) */
 }
 
@@ -634,7 +630,7 @@ void aps_update_device(uint64_t ieee, uint16_t nwk, uint8_t status)
 {
     uint8_t c[12] = { AC_UPDATE_DEVICE };
     wr64(c + 1, ieee); wr16(c + 9, nwk); c[11] = status;
-    send_cmd(0x0000, zb.tc_ieee, c, 12, KID_DATA, link_key(zb.tc_ieee), 1, 0xFFFF, 0);
+    send_cmd(0x0000, zb.tc_ieee, c, 12, KID_DATA, link_key(zb.tc_ieee), 1, 0xFFFF);
 }
 
 static void transport_key(const uint8_t *c, size_t n, uint64_t sender)
@@ -647,6 +643,7 @@ static void transport_key(const uint8_t *c, size_t n, uint64_t sender)
         uint64_t dst = rd64(c + 19), src = rd64(c + 27);
         if (dst && dst != zb.ieee) return;
         if (zb.state == NS_JOINING) {
+            if (!nwk_awaits_key()) return;          /* a join given up: the key of a network we no longer ask */
             memcpy(zb.nwk_key, c + 2, 16); zb.key_seq = c[18];
             zb.tc_ieee = src ? src : sender;
             struct node *tc = node_add(zb.tc_ieee, 0x0000);
@@ -671,8 +668,8 @@ static void transport_key(const uint8_t *c, size_t n, uint64_t sender)
         uint8_t v[26] = { AC_VERIFY_KEY, KT_TCLK };
         wr64(v + 2, zb.ieee);
         keyed_hash(tc->key, 0x03, v + 10);
-        LOG("aps: a link key of our own from the trust center: verifying it");
-        send_cmd(0x0000, zb.tc_ieee, v, 26, -1, NULL, 1, 0xFFFF, 0);
+        LOG("aps: a link key of our own from the trust center (under the key-%s key): verifying it", used_kid == KID_LOAD ? "load" : "transport");
+        send_cmd(0x0000, zb.tc_ieee, v, 26, -1, NULL, 1, 0xFFFF);
         zb_save_soon();
     }
 }
@@ -741,13 +738,7 @@ void aps_rx(const uint8_t *in, size_t n, uint16_t src, uint64_t src_ieee, uint16
                 uint64_t to = rd64(c + 1);
                 struct node *ch = node_by_ieee(to);
                 if (!ch || sender != zb.tc_ieee) return;        /* our trust center's, for a device it knows of here */
-                uint8_t g[ZB_MAX_FRAME]; uint8_t *p = g;
-                p = wr16(p, (uint16_t)(0 | 2 << 2 | 1 << 11 | 1 << 12));
-                p = wr16(p, ch->nwk); p = wr16(p, zb.nwk); *p++ = 1; *p++ = zb.nwk_seq++;
-                p = wr64(p, to); p = wr64(p, zb.ieee);
-                if ((size_t)(p - g) + pn - 9 > ZB_MAX_FRAME - 11) return;
-                memcpy(p, c + 9, pn - 9); p += pn - 9;
-                nwk_deliver_unsecured(to, ch->nwk, g, (size_t)(p - g));
+                nwk_deliver_key(to, ch->nwk, c + 9, pn - 9);
             }
             return;
         case AC_REMOVE_DEVICE:

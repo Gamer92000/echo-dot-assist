@@ -7,6 +7,7 @@
 
 void   mass_start(void);
 void   mass_peer(const char *ip);              /* sendspin.c: the address a Music Assistant server played here from */
+void   mass_self_changed(void);                /* sendspin.c: its client id or its multichannel group changed */
 /* the settings page: the server's URL and a long-lived token ("" keeps the one there is, for the same URL only; "-"
  * forgets it).  A token only ever goes to the address it was saved with: with a token, a URL is needed (the page gives
  * the one it showed as found).  0 saved, -2 a token and no URL, -3 a kept token and another URL, -4 https, -1 not

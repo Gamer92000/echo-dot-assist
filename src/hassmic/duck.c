@@ -30,6 +30,7 @@
  * drop a T_MSG addressed to everyone (not their id), and Drop In never sees one (main.c arb_message).
  */
 #include "duck.h"
+#include "logread.h"
 #include "arb.h"
 #include "core.h"
 #include <pthread.h>
@@ -71,7 +72,8 @@ static long long mono_ms(void)
 
 static void tell(int what)                  /* not under dk: arb's lock */
 {
-    if (!arb_running() || arb_mode(-1) != ARB_HASSMIC || arb_peers() <= 0) return;
+    /* any member: one muted since it claimed in our round ducks still, and waits for the "off" */
+    if (!arb_running() || arb_mode(-1) != ARB_HASSMIC || arb_heard() <= 0) return;
     uint8_t m[2] = { M_DUCK, (uint8_t)what };
     arb_tell(NULL, m, sizeof m);
 }
@@ -108,8 +110,8 @@ static void *loop(void *arg)
             char n[64]; snprintf(n, sizeof n, "%s", fr[gone].node); fr[gone].until = 0; recompute(now);
             const char *s = still(); char left[64]; snprintf(left, sizeof left, "%s", s ? s : "");
             pthread_mutex_unlock(&dk);
-            if (left[0]) fprintf(stderr, "duck: nothing from %s for %d ms, music stays down for %s\n", n, HOLD_MS, left);
-            else fprintf(stderr, "duck: nothing from %s for %d ms, music back\n", n, HOLD_MS);
+            if (left[0]) LOGT(LOG_ARBITRATION, "duck: nothing from %s for %d ms, music stays down for %s\n", n, HOLD_MS, left);
+            else LOGT(LOG_ARBITRATION, "duck: nothing from %s for %d ms, music back\n", n, HOLD_MS);
             pthread_mutex_lock(&dk);
             continue;
         }
@@ -216,9 +218,9 @@ void duck_message(const unsigned char from[8], const char *node, const unsigned 
         const char *s = still(); if (s) snprintf(left, sizeof left, "%s", s);
     }
     pthread_mutex_unlock(&dk);
-    if (news) fprintf(stderr, "duck: %s answers what we heard too, music down until it is done\n", who);
-    if (done && left[0]) fprintf(stderr, "duck: %s is done, music stays down for %s\n", who, left);
-    else if (done) fprintf(stderr, "duck: %s is done, music back\n", who);
+    if (news) LOGT(LOG_ARBITRATION, "duck: %s answers what we heard too, music down until it is done\n", who);
+    if (done && left[0]) LOGT(LOG_ARBITRATION, "duck: %s is done, music stays down for %s\n", who, left);
+    else if (done) LOGT(LOG_ARBITRATION, "duck: %s is done, music back\n", who);
 }
 
 int duck_active(void)

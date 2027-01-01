@@ -21,6 +21,7 @@ Home Assistant: its own venv, not .venv (about 1 GB with what its integrations n
 HASSMIC_HA_PYTHON names another Python with Home Assistant; HASSMIC_OLD_REF another released build (none: no old Echo,
 every Echo of this build); HASSMIC_HA_REQUIRED=1 makes a skip a failure (CI)."""
 import asyncio, base64, json, os, shutil, signal, subprocess, sys, tempfile, time
+os.environ.setdefault("HASSMIC_LOG_TOPICS", "all")     # every topic of the log and its words: tests read the detail (logread.h)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HA_VERSION = "2026.12.0"

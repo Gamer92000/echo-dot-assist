@@ -317,6 +317,11 @@ int main(int argc, char **argv)
     nsent = 0; msg("oobe 1"); run(300); assert(front_last() == 0);
     run(70000); assert(!S->saver_on);                           /* (the setup screen: never the clock either) */
     nsent = 0; msg("oobe 0"); run(300); assert(front_last() == 1);
+    /* no Home Assistant: the face waits all the same, so the clock comes, stays, and says nothing of it */
+    msg("p+ anim_start_error_looping"); run(300); assert(face_calm(S) && !S->saver_on);
+    run(61000); assert(S->saver_on);
+    msg("p- anim_start_error_looping"); run(300); msg("p+ anim_start_error_looping"); run(300); assert(S->saver_on);
+    msg("p- anim_start_error_looping"); tap(W / 2, H / 2); run(300); assert(!S->saver_on);
     /* Wi-Fi motion (mo <moving> <keeps> <wakes>): "keeps" holds the clock back while it moves and counts the timeout
        from its end; motion under the clock ends it only with "wakes"; neither in Do not disturb */
     msg("ck 1 1"); run(500); msg("mo 0 1 0"); run(61000); assert(S->saver_on);
@@ -364,8 +369,8 @@ int main(int argc, char **argv)
     f0 = frames; run(10000); assert(frames - f0 > 2);          /* the eyes blink again */
     msg("oobe 1"); run(2000); msg("oobe 0");
 
-    /* the date in the language spoken at home (lang.c, "lg"): each of settings.c's speech_langs but Japanese (no kanji
-     * in the firmware's font) has its own words; none, "-" or one not known: English */
+    /* the date in the language spoken at home (lang.c, "lg"): each of settings.c's date_langs (speech_langs
+     * but Japanese: no kanji in the firmware's font) has its own words; none, "-" or one not known: English */
     {
         struct tm tm; memset(&tm, 0, sizeof tm); tm.tm_wday = 3; tm.tm_mday = 11; tm.tm_mon = 10; char d[64], en[64];
         ui_date(en, sizeof en, &tm, NULL); assert(!strcmp(en, "Wednesday, 11 November"));
@@ -1261,7 +1266,7 @@ int main(int argc, char **argv)
         scene_words_grab(S, 1);
         tap(W / 2, H / 2); assert(sent_has("words clear") && !S->wd.heard[0]);
         WSTEP(700); assert(k == 0 && !scene_words_wants_grab(S)); scene_words_grab(S, 0);   /* gone: given back */
-        nlaunched = 0; msg("timers Pizza"); WSTEP(300);
+        nlaunched = 0; msg("timers Pizza"); WSTEP(1300);   /* a whole pulse: solid once it was over half, wherever it began */
         assert(nlaunched == 0 && !S->wd.ring_from[0] && scene_words_wants_grab(S));
         scene_words_grab(S, 1);
         { struct rect r = S->wd.stop; assert(!rect_empty(r)); nsent = 0;

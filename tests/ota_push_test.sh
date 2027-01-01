@@ -12,7 +12,8 @@ PID=$!; for i in $(seq 1 200); do nc -z 127.0.0.1 16972 && break; sleep 0.1; don
 # Self test: a second of audio through the capture loop (the PC build reads a file), then the marker for root's
 # installer loop, which makes the running update the factory copy (main.sh).  Before the push below: once a bundle is
 # with root's installer and root said OK, this hassmic is about to be replaced, and its self test says nothing (U1)
-for i in $(seq 1 40); do [ -f $T/state/ota/healthy ] && break; sleep 0.25; done
+# (the marker comes first, the log line right after it)
+for i in $(seq 1 40); do [ -f $T/state/ota/healthy ] && grep -q "self test: passed" $T/log && break; sleep 0.25; done
 [ -f $T/state/ota/healthy ] && grep -q "self test: passed" $T/log; ok $? "self test passed, installer told (state/ota/healthy)"
 v=$(make -s version)
 [ "$(cat $T/state/ota/healthy)" = "$v" ]; ok $? "it names the build that passed ($(cat $T/state/ota/healthy), the bundle's VERSION of this build: $v)"

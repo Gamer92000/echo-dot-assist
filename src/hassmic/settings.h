@@ -1,6 +1,7 @@
 /* The satellite's settings by name: one table for Home Assistant's entities, the web page (web.c) and exports.
  * Settings kept here persist in state/config ("name=value" lines); the others (arbitration, Sendspin, equalizer) stay
- * where their module keeps them and are only reached through this table.  All functions: core_lock held. */
+ * where their module keeps them and are only reached through this table.  All functions: core_lock held,
+ * but for settings_find and settings_on, which any thread may ask. */
 #ifndef SETTINGS_H
 #define SETTINGS_H
 #include <stddef.h>
@@ -30,19 +31,26 @@ void settings_preset(void);             /* state/preset (scripts/setup.sh --pres
  * or a preset's not applied yet (settings_preset, after it).  No lock needed.  0, -1: none */
 int  settings_peek(const char *name, char *out, size_t cap);
 int  settings_peek_raw(const char *name, char *out, size_t cap);     /* the same, the value as written: not checked against the setting's choices */
+int  settings_kiosk_mic(void);          /* Kiosk Satellite may record; any thread */
 int  settings_mic_level(void);
 const char *settings_speech_language(void);    /* "de", "en", ...; "" for automatic (main.c speech_locale) */
+const char *settings_date_language(void);      /* the same for the screen's date; "": as the language spoken (core_speech_language) */
 int  settings_on(const char *name);     /* a bool setting's value; 0 if this Echo has no such setting */
 int  settings_bt_proxy(void);           /* "bluetooth_proxy", whether or not the controller was there when the list was made */
 const struct bt_lang *settings_bt_lang(void);
 int  settings_bt_lang_index(int set);   /* -1 reads */
 float settings_duck_gain(void);         /* linear gain music gets while the assistant is not idle (setting music_duck); any thread */
 int settings_bluetooth_note_name(void); /* whether the note may be broadcast; any thread */
+/* the log's detail (logread.h, issue #363): off again a day after it was switched on (main.c, every 10 s); and the
+ * seconds left of that day for the page, -1 when no detail is on, -2 not known until the clock is set */
+void settings_log_tick(void);
+long settings_log_left(void);
+void settings_log_early(void);                  /* main(): the log's switches before the first lines */
 
 /* The table: settings this Echo has (no Wi-Fi motion setting without the module, ...), in display order */
-int  settings_count(void);
-const struct setting *settings_at(int i);
-const struct setting *settings_find(const char *name);
+int  settings_count(void);                              /* core_lock held from here through the settings_at that go with it */
+const struct setting *settings_at(int i);               /* of the list settings_count last took */
+const struct setting *settings_find(const char *name);  /* any thread */
 int  settings_min(const struct setting *s);                     /* S_INT: s->min, or below 0 where the speaker gain goes down */
 int  settings_max(const struct setting *s);                     /* S_INT: s->max, or less where this Echo has less */
 int  settings_get(const struct setting *s);                     /* S_CHOICE: the index */

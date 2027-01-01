@@ -77,7 +77,8 @@ The Echo tries a new address before it keeps it:
    Automatic), and the page says why.
 
 Going back to **Automatic** works the same way. The router may then hand out another address; the page finds the
-Echo through your other Echos when it can.
+Echo through your other Echos when it can. It cannot if you opened it under a name of your own (a proxy, your router's
+name for the Echo) or at a VPN's address: look in Home Assistant then, under **Web UI address**.
 
 What else to know:
 
@@ -174,6 +175,21 @@ The page says why. The usual reasons:
 - **It moves only to an access point at least 8 dB stronger and no weaker than -67 dBm.**
 - **It keeps going back** to where it was: the new access point did not take it within 5 seconds. That access
   point is then left alone for 10 minutes, twice as long each time it refuses again.
+
+### Unreachable for hours, though the router lists it as connected
+
+Some access points (seen on an eero mesh) stop passing anything to one Echo while it stays connected: nothing
+reaches it, not even a ping, and Home Assistant shows it as unavailable. Only a restart used to end it.
+
+The Echo Dots, the Echo 2 and the Echo 4 now notice this by themselves. Once Home Assistant has not been connected for 5
+minutes, the Echo pings your router, the address Home Assistant last came from, and devices it has other
+connections with (Music Assistant, for example). One that ignores pings is asked in a way that every device
+answers (ARP). If none answers, it leaves the Wi-Fi and joins it again at once,
+which takes 2 to 4 seconds and keeps its address. If any answers, the Wi-Fi works and the Echo leaves it alone:
+Home Assistant is restarting or away.
+
+While Home Assistant stays away it looks again after 10, 20 and 40 minutes, then every hour. The log says what it
+did, in lines that start with `netwatch: no Home Assistant for a while`.
 
 ### adb over Wi-Fi does not connect
 

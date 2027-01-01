@@ -171,7 +171,10 @@ already started.
 
 Sending `transcript` ends microphone capture even with `-D`. If your client needs the microphone through playback,
 it should send `audio-start` and withhold `transcript` until capture should end.
-During a live `-D` session, the action button leaves the open reply playing. If a mute cycle paused capture, the button
+With standalone `PROTO=wyoming -D`, the action button or “stop” ends the reply and reports `played` even if the
+client has yet to send `audio-stop`. The button also starts the next request.
+
+During a live `-Y` session with `-D`, the action button leaves the open reply playing. If a mute cycle paused capture, the button
 or wake word resumes it. Saying the wake word followed by “stop” cuts queued audio from the live session, and later
 chunks can still play. During an announcement or after capture ends with `transcript`, the button cuts playback and
 starts a new turn once the client sends `audio-stop`. If `audio-stop` has already arrived, the button cuts the remaining
@@ -201,9 +204,11 @@ Home Assistant shows the Echo's firmware as, for example, "2026.12.03.091530 (ES
 
 ## Echo Dot 5 development
 
-The Echo Dot 5 (cannoli) is installed by hand, not by the guided setup: gamer-firebreak, Gamer92000's unofficial fork of [firebreak](https://github.com/bboe/firebreak), roots it with this project's
-layer baked in, as [its page](../../devices/cannoli/README.md) says. The Echo Dot 4 and the Echo 4 go the same way
-from their pages ([Echo Dot 4](../../devices/brownie/README.md), [Echo 4](../../devices/laser/README.md)). The work
+The Echo Dot 5 (cannoli) is installed another way than the other Dots: gamer-firebreak, Gamer92000's unofficial fork of [firebreak](https://github.com/bboe/firebreak), roots it with this project's
+layer baked in, as [its page](../../devices/cannoli/README.md) says. The guided setup for it is new and has not run on a real Echo
+Dot 5 yet. The Echo Dot 5 with clock ([its page](../../devices/cheesecake/README.md)), the Echo Dot 4 ([its page](../../devices/brownie/README.md))
+and the Echo 4 ([its page](../../devices/laser/README.md)) go the same way. The guided setup for the one with clock has not run on a real Echo
+yet either; those for the Dot 4 and the Echo 4 have. The work
 still open on them is tracked in [PLAN.md](../../PLAN.md).
 
 ## When something goes wrong

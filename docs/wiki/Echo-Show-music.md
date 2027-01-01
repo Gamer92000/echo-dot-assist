@@ -48,6 +48,9 @@ Assistant ([Connecting Music Assistant](#connecting-music-assistant)); until the
 - Each speaker's volume is beside it, the whole group's on top.
 - Long press a speaker to play what it plays here instead.
 - Joined to another speaker's group, the page says so, with **Leave**.
+- **In a multi-channel speaker** (Music Assistant 2.11: two Echos as one stereo pair, for example), this Echo has no
+  player of its own in Music Assistant: the pair's player is this Echo's then, with its queue and volume. The Echo
+  learns which pair it is in from Music Assistant when the pair is made or the Echo connects again.
 
 ## Party
 
@@ -83,7 +86,7 @@ The row then says how it stands:
 |---|---|
 | **Not connected** | no token yet |
 | **Waiting for Music Assistant** | the token is saved, not connected yet. Without an address, the Echo learns it once Music Assistant plays on it. |
-| **Connected** | all tabs work. "this Echo is not one of its players yet" under it: Music Assistant has not added the Echo as a player |
+| **Connected** | all tabs work. "this Echo is not one of its players yet" under it: Music Assistant has not added the Echo as a player. With Music Assistant 2.11 every Echo said this before the release of 2026-12-18: update the Echo |
 | **Token refused** | make a new token in Music Assistant and connect again |
 | **Not reachable** | the Echo cannot reach that address; the reason is under it |
 

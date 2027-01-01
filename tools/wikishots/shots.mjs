@@ -36,6 +36,19 @@ if (!browserPath) { console.error('wikishots: no browser: set BROWSER to Firefox
 fs.mkdirSync(OUT, { recursive: true });
 const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-shots-'));
 fs.writeFileSync(path.join(state, 'speaker-gain'), '6\n');
+// wake word clips (wakeclip.c) kept, so the Wake word page lists some: 7.5 s of silence each, as the index names them
+{
+  const dir = path.join(state, 'wakeclips'), now = Math.floor(Date.now() / 1000), n = 120000;
+  const wav = Buffer.alloc(44 + n * 2);
+  wav.write('RIFF', 0); wav.writeUInt32LE(36 + n * 2, 4); wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22); wav.writeUInt32LE(16000, 24); wav.writeUInt32LE(32000, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34);
+  wav.write('data', 36); wav.writeUInt32LE(n * 2, 40);
+  fs.mkdirSync(dir);
+  const kept = [[1, 3 * 3600, 'd', 'no_speech'], [2, 50 * 60, 'n', 'near_miss'], [3, 5 * 60, 'd', 'detected']];
+  for (const [id] of kept) fs.writeFileSync(path.join(dir, `${id}.wav`), wav);
+  fs.writeFileSync(path.join(dir, 'index'), kept.map(([id, ago, k, o]) => `${id} ${now - ago} ${k} 0 ${o} Alexa\n`).join(''));
+  fs.writeFileSync(path.join(state, 'config'), 'wake_clips=on\n');
+}
 const env = { ...process.env, HASSMIC_STATE: state, HASSMIC_CAP: `${ROOT}/testdata/alexa_espeak.raw`,
   HASSMIC_PLAY: path.join(state, 'play.raw'), HASSMIC_MDNS_FILE: path.join(state, 'none'), HASSMIC_MODELS: path.join(state, 'models'),
   HASSMIC_FAKE_WHISPER: '1', HASSMIC_ADB_OPEN: path.join(state, 'adb-open.root'), HASSMIC_LOG: path.join(state, 'log'),
@@ -57,7 +70,9 @@ try {
   const page = await browser.newPage();
   await page.setViewport({ width: 1200, height: 820, deviceScaleFactor: 1 });
   const theme = (t) => page.evaluate((t) => { localStorage.setItem('hm.theme', JSON.stringify(t)); document.documentElement.dataset.theme = t; }, t);
-  await page.goto(`http://127.0.0.1:${WEB}/`, { waitUntil: 'networkidle0' });
+  // 'load', not 'networkidle0': in Chrome the page never counts as idle, and goto gave up after 30 s (Chrome 159)
+  await page.goto(`http://127.0.0.1:${WEB}/`, { waitUntil: 'load' });
+  await page.waitForSelector('.login-card #ask', { visible: true, timeout: 10000 });
   const card = async (name) => { for (const t of ['light', 'dark']) { await theme(t); await (await page.$('.login-card')).screenshot({ path: `${OUT}/${name}-${t}.png` }); } };
   await card('login');
   await page.click('#ask');
@@ -69,8 +84,8 @@ try {
   for (const t of ['light', 'dark']) {
     await theme(t);
     for (const id of PAGES) {
-      await page.goto(`http://127.0.0.1:${WEB}/#/${id}`, { waitUntil: 'networkidle0' });
-      await sleep(800);
+      await page.goto(`http://127.0.0.1:${WEB}/#/${id}`, { waitUntil: 'load' });
+      await sleep(1300);                                                // drawn, with what the page asks the Echo for
       const pid = id.replace('/', '-');
       await page.screenshot({ path: `${OUT}/page-${pid}-${t}.png` });
       const seen = {};
@@ -80,6 +95,9 @@ try {
         const title = await c.evaluate((e) => ((e.querySelector('.sub-head, h2, h3, .card-head, b, strong') || e).innerText || '').split('\n')[0].trim());
         let n = slug(title || 'card').slice(0, 40) || 'card';
         seen[n] = (seen[n] || 0) + 1; if (seen[n] > 1) n += `-${seen[n]}`;
+        // in view first: on a page taller than the window, Firefox's element shot of a card below the fold came out
+        // shifted by the scroll (the Wake word page with its clips, 2026-12-13)
+        await c.evaluate((e) => e.scrollIntoView({ block: 'start' })); await sleep(100);
         await c.screenshot({ path: `${OUT}/card-${pid}--${n}-${t}.png` });
       }
     }

@@ -15,10 +15,12 @@ call waiting", "Switch phone call").  Then the phone again with codec negotiatio
 mSBC both ways (frames made and read by BlueZ's sbcenc/sbcdec -m; skipped without them), "take the call here" as
 AT+BCC.  Then an Echo with the feature off: no record, no RFCOMM."""
 import asyncio, base64, math, os, queue, shutil, signal, struct, subprocess, sys, tempfile, threading, time, tty
+os.environ.setdefault("HASSMIC_LOG_TOPICS", "all")     # every topic of the log and its words: tests read the detail (logread.h)
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np
 from aioesphomeapi import APIClient, VoiceAssistantEventType as Ev
+from webclient import wait_port
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PORT, WEB, ARB = 17090, 17091, 17092
@@ -361,6 +363,7 @@ def msbc_read(tmp, air):
 
 
 async def ha(port, key):
+    wait_port(port)                                                 # an Echo just started may not listen yet (CI)
     cli = APIClient("127.0.0.1", port, None, noise_psk=key)
     await cli.connect(login=True)
     ents, svcs = await cli.list_entities_services()

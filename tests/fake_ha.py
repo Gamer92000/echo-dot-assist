@@ -34,12 +34,13 @@ async def main():
     errs = lambda: open(leds).read().count("anim_start_error_short") if os.path.exists(leds) else 0
     env = dict(os.environ, HASSMIC_PLAY=play, HASSMIC_FAKE_LED=leds)
     qemu = "--qemu" in sys.argv          # ARM build + stock Pryon model under qemu-arm; wake word comes from the audio file
+    env["HASSMIC_STATE"] = tempfile.mkdtemp()                      # state/adopted: without it the Echo stays in its setup;
+    # and qrun.sh runs hassmic as uid 0 of a namespace, which it refuses on an Echo's own state folder
+    with open(os.path.join(env["HASSMIC_STATE"], "config"), "w") as f: f.write("even_volume=off\n")       # TTS compared as sent: no volume gain
     if qemu:
         env["HASSMIC_CAP"] = f"{ROOT}/testdata/alexa_espeak.raw"
         cmd = [f"{ROOT}/tools/qrun.sh", "-t", "120", f"{ROOT}/build/{os.environ.get('DEVICE', 'donut')}/hassmic-qemu", "-P", "wyoming"]
     else:
-        env["HASSMIC_STATE"] = tempfile.mkdtemp()                  # state/adopted: without it the Echo stays in its setup
-        with open(os.path.join(env["HASSMIC_STATE"], "config"), "w") as f: f.write("even_volume=off\n")   # TTS compared as sent: no volume gain
         cmd = [f"{ROOT}/build/hassmic-host", "-P", "wyoming"]
     proc = subprocess.Popen(cmd + ["-p", str(PORT), "-n", "Test Dot"], env=env, start_new_session=True)
     try:

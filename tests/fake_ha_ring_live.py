@@ -281,11 +281,15 @@ async def main():
         for _ in range(int(2.4 / 0.02)):
             await asyncio.sleep(0.02); vals.append(bright5())
         lo, hi = min(vals), max(vals)
-        # 0x80, not more: the bloom's top as sampled depends on where the frames (every 33 ms) fall against the beat,
-        # 89 to B9, and at 120 bpm (15 frames a beat) that phase hardly moves within a run, so one run sees 8E at every
-        # kick (CI, alone too); the kicks are counted at 0x80 anyway
-        flashes = 1 + sum(1 for a, b in zip(vals, vals[1:]) if b >= 0x80 and a < 0x80)
-        check(hi >= 0x80 and lo <= 0x40 and 4 <= flashes <= 6, f"  the kick plays: it pumps with it (between {lo:02X} and {hi:02X}, {flashes} kicks in 2.4 s at 120 bpm)")
+        # the bloom's top as sampled depends on where the frames (every 33 ms) fall against the beat, and at 120 bpm (15
+        # frames a beat) that phase hardly moves within a run: tops from under 80 to BE (counted at 0x80, two CI runs
+        # of 2026-12-28 and 29 had 3 of 5).  So a kick is a rise over 0x60 after a fall under 0x30: between kicks the
+        # ring falls to ~0A, and nothing but a kick brings it back up
+        flashes, armed = 0, False
+        for v in vals:
+            if v <= 0x30: armed = True
+            elif v >= 0x60 and armed: flashes += 1; armed = False
+        check(hi >= 0x70 and lo <= 0x40 and 3 <= flashes <= 6, f"  the kick plays: it pumps with it (between {lo:02X} and {hi:02X}, {flashes} kicks in 2.4 s at 120 bpm)")
         httpd.shutdown()
         await asyncio.sleep(2.5)
         c.light_command(ring.key, effect="None", rgb=(1.0, 0.5, 0.0), transition_length=0.0)
@@ -366,6 +370,22 @@ async def main():
     finally:
         proc.terminate(); proc.wait()
 
+    # the same while an effect moves: no frame of it after the dark one
+    lit = []
+    for _ in range(8):
+        proc = start()
+        try:
+            c = await connect(); ents, _ = await c.list_entities_services()
+            ring = next(e for e in ents if isinstance(e, LightInfo) and e.object_id == "light_ring")
+            c.light_command(ring.key, state=True, effect="Rainbow", rgb=(1.0, 1.0, 1.0), brightness=1.0)
+            await until(lambda: read() != DARK)
+            await c.disconnect()
+            proc.send_signal(signal.SIGTERM); proc.wait()
+            if read() != DARK: lit.append(pixels(read())[:2])
+        finally:
+            proc.terminate(); proc.wait()
+    check(not lit, f"SIGTERM while Rainbow moves, 8 times: dark each time ({lit})")
+
     # SIGTERM a moment after the Echo's own pattern was set (the wake word's ring), before the writer looked again: its
     # ring left alone (the first version wrote the dark frame over it)
     proc = start()
@@ -410,6 +430,25 @@ async def main():
         await until(lambda: read() == DARK, 3)
         check(frozen != DARK and read() == DARK and not os.path.exists(os.path.join(state, "ring-live")),
               f"killed while Rainbow moved: the next start makes it dark ({pixels(frozen)[:2]} before)")
+        # Home Assistant's short flash on a dark ring: 2 s, half of it lit.  The blink goes by the monotonic clock (lit in
+        # the first half of each second), so the worst case can be set up: a flash that ends in a lit half has the writer
+        # find the ring dark at x.5 and sleep a second, and one sent at x.7 lost its first lit half to that sleep
+        ents, _ = await c.list_entities_services()
+        ring = next(e for e in ents if isinstance(e, LightInfo) and e.object_id == "light_ring")
+        def at(phase): return asyncio.sleep((phase - time.monotonic()) % 1)
+        def flash(): c.light_command(ring.key, rgb=(1.0, 0.0, 0.0), brightness=1.0, flash_length=2.0)
+        lit = []
+        for _ in range(2):
+            await at(0.2); flash(); await asyncio.sleep(2.1)
+            await at(0.7); flash()
+            t0 = last_look = time.monotonic(); on = 0.0
+            while (now := time.monotonic()) < t0 + 2.1:
+                if read() != DARK: on += now - last_look
+                last_look = now
+                await asyncio.sleep(0.01)
+            lit.append(on)
+            await asyncio.sleep(0.5)
+        check(max(lit) >= 0.75 and read() == DARK, f"flashes of 2 s on a dark ring: lit {', '.join(f'{x:.2f}' for x in lit)} s of each (about 1), dark after")
         await c.disconnect()
     finally:
         proc.terminate(); proc.wait()

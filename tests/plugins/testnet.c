@@ -8,8 +8,9 @@
  *           its entry does not list (made by hand: the client has no such call), each refused;
  *   badcall: a socket of its own at once in ready (with the development flag: SIGSYS, and the client names the call);
  *   readyconn: a connect in ready, before READY (refused at once, HM_ERR_BAD: hassmic takes none there), then from tick;
- *   bigput: two values of 3000 bytes (4 kB accepted: the second refused), then twelve writes in a row (the Echo takes
- *           ten, the client keeps the latest of the rest and writes it later);
+ *   bigput: two values of 3000 bytes (4 kB accepted: the second refused), then writes in a row until the Echo
+ *           takes no more (ten, and those that came back meanwhile) and two on: the client keeps the latest and
+ *           writes it later;
  *   reach:  (tests/fake_plugins_lan.py, as testlan): the setting `reach`, "<lan|internet> <entry> <host> <port>
  *           [keep]", is one hm_connect_lan or hm_connect_internet each time it changes, said ("reach ...: ok (0)" or
  *           "refused (why)"); a socket it got sends "hello <reach>" and is closed, or with "keep" is the one the log goes
@@ -60,7 +61,7 @@ static void on_ready(void *ctx)
         memset(big, 'x', sizeof big);
         k = hm_store_put("big1", big, sizeof big, &why); hm_log("big1: %d (%d)", k, why);
         k = hm_store_put("big2", big, sizeof big, &why); hm_log("big2: %d (%d)", k, why);
-        for (int i = 0; i < 12; i++) { char v[16]; snprintf(v, sizeof v, "%d", i); k = hm_store_put("count", v, strlen(v), &why); hm_log("count %d: %d", i, k); }
+        for (int i = 0, kept = 0; i < 100 && kept < 3; i++) { char v[16]; snprintf(v, sizeof v, "%d", i); k = hm_store_put("count", v, strlen(v), &why); hm_log("count %d: %d", i, k); kept += k == 1; }
         k = hm_store_put("Bad Key", "x", 1, &why); hm_log("bad key: %d (%d)", k, why);
     }
 }

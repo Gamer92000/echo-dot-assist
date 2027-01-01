@@ -25,6 +25,7 @@ Almost every answer starts with the log: [Reading the log](Reading-the-log.md).
 | "Home Assistant could not give this Echo its encryption key" | [Home Assistant connection](Home-Assistant-connection.md#home-assistant-could-not-give-this-echo-its-encryption-key) |
 | The log counts `boot+` seconds; updates or Download from Amazon fail with "not yet valid" | [Home Assistant connection](Home-Assistant-connection.md#the-clock-is-wrong-certificates-are-not-yet-valid) |
 | Unavailable after the router gave the Echo a new address | [Home Assistant connection](Home-Assistant-connection.md#unavailable-after-a-new-address) |
+| Unavailable after a restart, the host in Home Assistant is an IPv6 address | [Home Assistant connection](Home-Assistant-connection.md#unavailable-after-a-restart-with-an-ipv6-address-as-host) |
 | The orange spinner does not stop | [Home Assistant connection](Home-Assistant-connection.md#the-orange-spinner-does-not-stop) |
 | "Allow the device to perform Home Assistant actions" | [Home Assistant connection](Home-Assistant-connection.md#allow-the-device-to-perform-home-assistant-actions) |
 | A feature's entities are missing | [In Home Assistant](In-Home-Assistant.md#a-features-entities-are-missing) |
@@ -38,10 +39,12 @@ Almost every answer starts with the log: [Reading the log](Reading-the-log.md).
 | The wake word often needs saying twice | [Wake words](Wake-words.md#the-wake-word-is-not-heard) |
 | The Echo wakes by itself | [Wake words](Wake-words.md#the-echo-wakes-by-itself) |
 | "Ja", "xa" or another piece of the wake word in the transcript; your first word cut | [The start of a request after the wake word](Wake-word-end.md) |
+| With "Wake word in the request", a pause after the wake word ends the request: only "Alexa" reaches speech-to-text | update the Echo and set **Wake sound** to Automatic or Off: the Echo shortens such a pause, but not one the tone of On plays in ([why](Wake-word-end.md#wake-word-in-the-request)) |
 | `stt-no-text-recognized`, "nothing said", short commands lost | [Talking to your Echo](Talking-to-your-Echo.md#nothing-understood-or-short-commands-lost) |
 | Speech-to-text understands less than it should | [Talking to your Echo](Talking-to-your-Echo.md#speech-to-text-understands-less-than-it-should) |
 | The request does not end while others talk | [Talking to your Echo](Talking-to-your-Echo.md#the-request-does-not-end) |
 | "Alexa, stop" does not stop | [Talking to your Echo](Talking-to-your-Echo.md#alexa-stop-does-not-stop) |
+| Music pauses on a command without "stop" | [Talking to your Echo](Talking-to-your-Echo.md#music-pauses-on-a-command-without-stop) |
 | The wake sound cuts into short commands | [Sounds](Sounds.md#the-wake-sound-cuts-into-short-commands) |
 | "Alexa, stop the timer" does not stop the ring | [Timers](Timers.md#alexa-stop-the-timer-does-not-stop-the-ring) |
 | A timer never rang | [Timers](Timers.md#a-timer-never-rang) |
@@ -64,7 +67,9 @@ Almost every answer starts with the log: [Reading the log](Reading-the-log.md).
 |---|---|
 | No sound from replies, announcements or media | [Music and volume](Music-and-volume.md#no-sound-from-replies-announcements-or-media) |
 | Replies stay silent with Home Assistant on HTTPS | [Music and volume](Music-and-volume.md#replies-stay-silent-with-home-assistant-on-https) |
+| A reply plays twice, or starts over | [Music and volume](Music-and-volume.md#a-reply-plays-twice-or-starts-over) |
 | Music Assistant does not find the Echo, or cannot play on it | [Music and volume](Music-and-volume.md#music-assistant-does-not-find-the-echo-or-cannot-play-on-it) |
+| Music hangs at 0:00 after the Echo sat idle, until Music Assistant is restarted | [Music and volume](Music-and-volume.md#music-assistant-does-not-find-the-echo-or-cannot-play-on-it) |
 | Commands over loud music are not understood | [Music and volume](Music-and-volume.md#commands-over-loud-music-are-not-understood) |
 | The Echo is too quiet at full volume | [Music and volume](Music-and-volume.md#the-echo-is-too-quiet-at-full-volume) |
 | Low volumes are too loud, or the volume jumps | [Music and volume](Music-and-volume.md#low-volumes-are-too-loud-or-the-volume-jumps) |
@@ -81,6 +86,7 @@ Almost every answer starts with the log: [Reading the log](Reading-the-log.md).
 | The address changed and the settings page is gone | [Network and Wi-Fi](Network-and-Wi-Fi.md#the-address-changed-and-the-page-is-gone) |
 | The fixed address was not kept | [Network and Wi-Fi](Network-and-Wi-Fi.md#the-fixed-address-was-not-kept) |
 | The Echo stays on a weak access point | [Network and Wi-Fi](Network-and-Wi-Fi.md#the-echo-stays-on-a-weak-access-point) |
+| Unavailable for hours, no answer to ping, though the router lists the Echo as connected | [Network and Wi-Fi](Network-and-Wi-Fi.md#unreachable-for-hours-though-the-router-lists-it-as-connected) |
 | adb over Wi-Fi does not connect | [Advanced](Advanced.md#adb-connect-is-refused) |
 | Setting up from a phone: the app does not find the Echo | [Setting up from a phone](Setting-up-from-a-phone.md#the-app-does-not-find-the-echo) |
 
@@ -101,6 +107,9 @@ Almost every answer starts with the log: [Reading the log](Reading-the-log.md).
 | What you see | Where it is answered |
 |---|---|
 | The light ring: your colour does not show, or goes away | [Light ring](Light-ring.md#my-colour-does-not-show-or-goes-away) |
+| Echo Dot 5: the light ring stays dark | [Light ring](Light-ring.md#echo-dot-5-the-ring-stays-dark-for-the-echos-own-lights-too) |
+| Echo Dot with clock: the clock is dark, or shows Amazon's clock | [Light ring](Light-ring.md#echo-dot-with-clock-the-clock-stays-dark-or-shows-amazons-clock) |
+| Echo Dot with clock: dashes in place of the time, or a wrong time | [Light ring](Light-ring.md#echo-dot-with-clock-dashes-in-place-of-the-time-or-a-wrong-time) |
 | The settings page says the ring's animations are not installed | [Light ring](Light-ring.md#the-settings-page-says-the-rings-animations-are-not-installed) |
 | Echo Show: the screen | [Echo Show](Echo-Show.md#when-something-goes-wrong) |
 | Echo Show: the music tabs | [Music Assistant on the Echo Show](Echo-Show-music.md#when-something-goes-wrong) |

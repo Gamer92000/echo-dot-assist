@@ -15,7 +15,7 @@ counter kept: a replay goes nowhere), an address conflict (a frame of R's addres
 announces itself), a new network key from the coordinator (R and the sleepy E switch, zigpy still reads both), the
 deCONZ watchdog left to run out (the host's connection ends), and a PAN ID conflict (beacons of another network on our
 PAN ID: the coordinator moves, R follows).  The air's pcap goes into build/test-logs."""
-import asyncio, glob, json, logging, os, shutil, signal, socket, struct, subprocess, sys, tempfile, time
+import asyncio, glob, json, logging, os, shutil, signal, socket, struct, subprocess, sys, tempfile, time, traceback
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from zbair import Air
 
@@ -63,6 +63,9 @@ class Zigbeed:
         self.log = open(os.path.join(tmp, f"{name}.log"), "a"); self.p = None
 
     def start(self):
+        # the last run's socket stays behind its end: "is it there" is to mean this one's, which binds it only once
+        # it is up (later than the second given to it on CI, 2026-12-27: the host's connection was reset)
+        if os.path.exists(self.host): os.unlink(self.host)
         self.ctl = os.path.join(os.path.dirname(self.dir), f"{self.name}.ctl")
         args = [BIN, "-r", self.role, "-R", self.sock, "-d", self.dir, "-C", self.ctl] + (["-H", self.host] if self.role == "coordinator" else []) + self.extra
         self.p = subprocess.Popen(args, stderr=self.log, stdout=self.log, env=dict(os.environ, ZIGBEED_ROTATE_MS="4000", ZIGBEED_CLOCK_MS=CLOCK_MS))
@@ -148,6 +151,22 @@ def deconz_frame(seq, cmd, payload):
     return bytes(o + b"\xc0")
 
 
+def key_frames(pcap):
+    """the frames of the pcap that carry a sealed transport key unsecured at the NWK layer (a joiner's network key),
+    whatever their addressing"""
+    b = open(pcap, "rb").read(); i = 24; out = []
+    while i + 16 <= len(b):
+        n = struct.unpack_from("<I", b, i + 8)[0]; f = b[i + 16:i + 16 + n]; i += 16 + n
+        if len(f) < 20 or f[0] & 7 != 1: continue
+        fcf = f[0] | f[1] << 8
+        k = 5 + {2: 2, 3: 8}.get(fcf >> 10 & 3, 0) + (0 if fcf & 0x40 else 2) + {2: 2, 3: 8}.get(fcf >> 14 & 3, 0)
+        nf = f[k] | f[k + 1] << 8
+        if nf & 0x023F != 0x0008: continue                  # NWK data, protocol 2, no security
+        k += 8 + (8 if nf & 0x0800 else 0) + (8 if nf & 0x1000 else 0)
+        if f[k] == 0x21 and f[k + 2] == 0x30: out.append(f)     # an APS command under the key-transport key
+    return out
+
+
 async def main():
     tmp = tempfile.mkdtemp(prefix="zb")
     logs = os.path.join(ROOT, "build", "test-logs"); os.makedirs(logs, exist_ok=True)
@@ -172,7 +191,7 @@ async def main():
     app = None
     try:
         C.start()
-        await until(lambda: os.path.exists(C.host), 5)
+        await until(lambda: os.path.exists(C.host), 20)
         app = await asyncio.wait_for(zigpy_app(tmp, TCP), 60)
         ni = app.state.network_info
         check(ni.channel == 15 and ni.pan_id not in (0, 0xFFFF), f"zigpy formed the network on the coordinator (channel {ni.channel}, PAN {ni.pan_id:#06x})")
@@ -195,6 +214,12 @@ async def main():
         check("the network key from" in rt, "R took the network key from the trust center")
         await until(lambda: "confirmed our link key" in R.text(), 15)
         check("confirmed our link key" in R.text(), "R asked for a link key of its own and the trust center confirmed it")
+
+        check("trust center (under the key-load key)" in R.text(), "that key came under the key-load key, as the spec has link keys (devices that hold to it take no other)")
+
+        keys = key_frames(os.path.join(logs, "zigbee.pcap"))
+        check(keys and all(k[:2] == b"\x61\x88" and k[5:7] == k[11:13] and k[9:11] == b"\x08\x00" and k[15] == 30 for k in keys),
+              f"the network key went to R by its short address, no EUI-64 in the NWK header, radius 30, as in a capture of another coordinator (issue #427): {[k[:17].hex() for k in keys]}")
 
         # APS fragmentation: an answer and a request longer than a frame holds (82 bytes of data)
         if r:
@@ -303,7 +328,7 @@ async def main():
         # the coordinator restarted: its network and devices kept
         await app.shutdown(); app = None
         C.stop(); C.start()
-        await until(lambda: os.path.exists(C.host), 5)
+        await until(lambda: os.path.exists(C.host), 20)
         await asyncio.sleep(1)
         app = await asyncio.wait_for(zigpy_app(tmp, TCP), 60)
         check(app.state.network_info.pan_id == ni.pan_id and app.state.network_info.channel == 15, "after the coordinator's restart: the same network")
@@ -320,7 +345,7 @@ async def main():
         C.stop()
         os.unlink(os.path.join(C.dir, "zb.state"))
         C.start()
-        await until(lambda: os.path.exists(C.host), 5)
+        await until(lambda: os.path.exists(C.host), 20)
         await asyncio.sleep(1)
         import zigpy.config as zc
         from zigpy_deconz.zigbee.application import ControllerApplication
@@ -391,4 +416,7 @@ async def main():
     sys.exit(1 if fails else 0)
 
 
-asyncio.run(main())
+try: asyncio.run(main())
+except Exception:
+    # zigpy's database thread outlives an app that did not start and kept the interpreter until run.py's 300 s
+    traceback.print_exc(); sys.stdout.flush(); sys.stderr.flush(); os._exit(1)

@@ -20,4 +20,6 @@ int  sendspin_control(const char *cmd, long long arg);  /* a controller command 
                                                            volume arg, mute arg, seek arg ms, repeat_*, shuffle,
                                                            unshuffle) if the server allows it: 0 sent */
 const char *sendspin_client_id(void);                  /* this Echo's id towards Music Assistant (its player id there) */
+int  sendspin_multichannel_id(char *out, size_t n);     /* the id of the multichannel group (a set of Music Assistant's)
+                                                          this Echo is a speaker of: 1, else 0 and "" */
 #endif

@@ -26,7 +26,7 @@ your designs:
 | Voice | Listening (turned towards whoever speaks), Listening ends, Thinking, Speaking, Not understood |
 | Timers | Timer ringing, Timer behind a reply (a short flash when a ringing timer goes behind a conversation) |
 | Volume | Volume, Voice reply volume (the replies' own volume, with separate volumes on) |
-| Status | Microphones off, Microphones on, Do not disturb, Identify, Bluetooth pairing |
+| Status | Microphones off, Microphones on, Do not disturb, Identify, Bluetooth pairing, No Home Assistant |
 | Drop In | Calling, Ringing, In a call, Call over |
 | Setup | Not set up yet, Factory reset, Page login, Plugin install |
 
@@ -123,7 +123,7 @@ Up to 50 packs; their designs count towards the 100.
 
 ### The settings page says the ring's animations are not installed
 
-Then your designs cannot show either. The log says why: look for `light ring`
+Then your designs cannot show either. The log says why: look for `ring:` and `stock's animations only`
 ([Reading the log](Reading-the-log.md)).
 
 ### My design does not show

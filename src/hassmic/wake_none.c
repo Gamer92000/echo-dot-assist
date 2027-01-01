@@ -43,4 +43,4 @@ static void none_feed(int slot, const int16_t *samples, size_t count)
 static void none_property(const char *name, int value) { (void)name; (void)value; }
 static void none_close(int slot) { test_cb[slot] = NULL; emit_second = 0; }
 const char *wake_attributes(void) { return getenv("HASSMIC_FAKE_WAKE_ATTRS"); }
-const struct wake_engine wake_vendor = { none_open, none_feed, NULL, none_property, none_close };
+const struct wake_engine wake_vendor = { none_open, none_feed, NULL, none_property, none_close, NULL };

@@ -243,8 +243,8 @@ int main(int argc, char **argv)
     char err[200]; int id = 0, id24 = 0, end = 0; size_t sn = 0;
     const char *two = "name Two\nleds 12\nloop 0\n"
         "500:000000,000000,000000,000000,000000,000000,000000,000000,000000,000000,FF0000,00FF00\n"
-        "2000:0000FF,0000FF,0000FF,0000FF,0000FF,0000FF,0000FF,0000FF,0000FF,0000FF,0000FF,0000FF\n";   /* 2 s: the Apply below must land
-                     within it once the ease reached it (~250 ms in); in 500 ms that left ~190 ms, missed under make -j unit (CI) */
+        "20000:0000FF,0000FF,0000FF,0000FF,0000FF,0000FF,0000FF,0000FF,0000FF,0000FF,0000FF,0000FF\n";   /* 20 s: the Apply below must
+                     land within it however slow the disk: it syncs its files, and in 2 s that was missed on CI (2026-12-29) */
     const char *once = "name Once\nleds 12\nloop once\n300:FFFFFF,FFFFFF,FFFFFF,FFFFFF,FFFFFF,FFFFFF,FFFFFF,FFFFFF,FFFFFF,FFFFFF,FFFFFF,FFFFFF\n";
     check(!rd_save(0, two, strlen(two), &id, err, sizeof err) && !rd_save(0, once, strlen(once), &end, err, sizeof err),
           "designs saved");
@@ -345,6 +345,14 @@ int main(int argc, char **argv)
     { int lit = 0; for (int x = 2; x < W; x += 4) { long v = px_at(x); lit += g_(v) > 128 && b_(v) > 128 && r_(v) < 60; }
       check(lit >= 50 && lit <= 70, "a plugin's install waiting: a cyan run three twelfths of the band wide"); }
     ring_unset("wait"); ms(500);
+
+    /* no Home Assistant: red pulses, never dark, and the screen is left as it is (nobody asked for it) */
+    { ms(2100); int wk = spawns_wake; long lo = 255, hi = 0;
+      ring_set("anim_start_error_looping"); ms(600);
+      for (int i = 0; i < 100; i++) { long v = r_(px_at(480)); if (v < lo) lo = v; if (v > hi) hi = v; ms(10); }
+      check(lo > 90 && lo < 160 && hi > 220 && g_(px_at(480)) == 0, "no Home Assistant: the band pulses red, never dark");
+      ms(2100); check(spawns_wake == wk, "... without waking the screen");
+      ring_unset("anim_start_error_looping"); ms(600); }
 
     long n = nframes(); ms(500);
     check(nframes() == n, "nothing moving: no frames sent");

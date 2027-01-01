@@ -119,7 +119,7 @@ waits for it to listen again; it asks every 10 seconds for as long as the versio
 [When the Echo itself is updated](Plugin-index.md#when-the-echo-itself-is-updated) says what it waits for and what not.
 Nothing of the plugins holds an update back, and no plugin is fetched for one.
 
-**Echo Dot 5, Echo Dot 4 and Echo 4** have one more safety net. After two boots in a row in which nothing on the
+**Echo Dot 5 (with or without clock), Echo Dot 4 and Echo 4** have one more safety net. After two boots in a row in which nothing on the
 network reached the Echo (Home Assistant, the settings page, Music Assistant, a push), it steps back one version, and
 never installs the version it stepped away from again. Home Assistant being down counts too, so a long power cut can
 step it back. Details: [Echo Dot 5](../../devices/cannoli/README.md#how-the-port-runs). On the Echo 4 this is built in
@@ -227,7 +227,7 @@ The new version did not pass [the self test](#the-self-test-and-falling-back) wi
 the copy to fall back to; one that does not stay up is replaced by the last one that worked. If an update keeps
 failing, send the log of its start ([Getting help](Getting-help.md)).
 
-On an **Echo Dot 5, Dot 4 or Echo 4**, an Echo that stepped back one version after two boots nobody reached it is
+On an **Echo Dot 5 (with or without clock), Dot 4 or Echo 4**, an Echo that stepped back one version after two boots nobody reached it is
 [the extra safety net](#the-self-test-and-falling-back), not a fault of the update: a long power cut, or Home Assistant
 down, can do it.
 

@@ -5,6 +5,7 @@
 #include "resample.h"
 #include "audio.h"
 #include <errno.h>
+#include "logread.h"
 #include <math.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -40,6 +41,18 @@ static void echo_add(const short *pcm, size_t samples, unsigned rate)
     pthread_mutex_unlock(&echo_mu);
 }
 
+/* A microphone's pace, held over the blocks: a sleep per block would run late by every wake-up on a busy computer, and
+ * the sound would come later than the clock says.  After a stop (more than 1 s late) from now on */
+static void pace(long long *next, long us)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    long long now = (long long)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
+    if (now - *next > 1000000) *next = now;
+    *next += us;
+    if (*next > now) usleep((useconds_t)(*next - now));
+}
+
 int cap_open(void)
 {
     const char *p = getenv("HASSMIC_CAP");
@@ -49,13 +62,14 @@ int cap_open(void)
 
 int cap_read(const void **data)
 {
+    static long long next;
     size_t n = 0;
     memset(block, 0, sizeof block);
     if (cap) {
         n = fread(block, 2, 800, cap);
         if (n < 800) rewind(cap);
     }
-    usleep(50000);
+    pace(&next, 50000);
     pthread_mutex_lock(&echo_mu);
     for (int i = 0; i < 800; i++) {
         float *e = &echo[(cap_pos + i) % ECHO_LEN], v = block[i] + *e * 32768;
@@ -80,7 +94,7 @@ int play_open(unsigned rate, unsigned channels)
 static float tts_gain = 1;                  /* tests: as the mixer would get it, and in the log */
 void audio_tts_gain(float g)
 {
-    if (fabsf(g - tts_gain) > 0.0005f) fprintf(stderr, "audio: tts gain %.3f\n", g);
+    if (fabsf(g - tts_gain) > 0.0005f) LOGT(LOG_MUSIC, "audio: tts gain %.3f\n", g);
     tts_gain = g;
 }
 
@@ -93,7 +107,8 @@ int play_write(const void *data, size_t len)
     return 0;
 }
 
-void play_close(int drain) { (void)drain; if (play) fclose(play); play = NULL; }
+void play_close(enum play_end how) { (void)how; if (play) fclose(play); play = NULL; }
+int play_queued_ms(void) { return 0; }        /* play_write returns once it has played */
 
 void play_earcon(const short *pcm, size_t samples, unsigned rate)
 {
@@ -102,7 +117,7 @@ void play_earcon(const short *pcm, size_t samples, unsigned rate)
     /* Publish the start before capture can advance past the point where we place the simulated echo. */
     if (audio_earcon_started) audio_earcon_started(0);
     echo_add(pcm, samples, rate);
-    fprintf(stderr, "earcon: %zu samples @ %u Hz, peak %d\n", samples, rate, peak);
+    LOGT(LOG_REQUESTS, "earcon: %zu samples @ %u Hz, peak %d\n", samples, rate, peak);
     /* The simulated echo spans the sound. Close its capture span only after that much playback time. */
     uint64_t ns = samples * 1000000000ULL / (rate ? rate : 48000);
     struct timespec left = { .tv_sec = ns / 1000000000, .tv_nsec = ns % 1000000000 };
@@ -113,10 +128,10 @@ void play_earcon_while(const short *pcm, size_t samples, unsigned rate, int (*go
 {
     int peak = 0;
     for (size_t i = 0; i < samples; i++) if (abs(pcm[i]) > peak) peak = abs(pcm[i]);
-    fprintf(stderr, "earcon: %zu samples @ %u Hz, until stopped, peak %d\n", samples, rate, peak);
+    LOGT(LOG_REQUESTS, "earcon: %zu samples @ %u Hz, until stopped, peak %d\n", samples, rate, peak);
     long ms = 0, len = (long)(samples * 1000ULL / (rate ? rate : 48000));
     for (; ms < len && go(); ms += 20) usleep(20000);
-    if (ms < len) fprintf(stderr, "earcon: cut at %ld ms\n", ms);       /* for the tests: what stopped it stopped it at once */
+    if (ms < len) LOGT(LOG_REQUESTS, "earcon: cut at %ld ms\n", ms);       /* for the tests: what stopped it stopped it at once */
 }
 
 /* Music streams on the PC: files, written at real-time speed through a modelled 200 ms device buffer.  The music's
@@ -148,13 +163,13 @@ static int s_write_raw(struct stream *s, const void *data, size_t len);
 static float music_gain = 1;
 void audio_music_gain(float g)
 {
-    if (fabsf(g - music_gain) > 0.0005f) fprintf(stderr, "audio: music gain %.3f\n", g);
+    if (fabsf(g - music_gain) > 0.0005f) LOGT(LOG_MUSIC, "audio: music gain %.3f\n", g);
     music_gain = g;
 }
 static float call_gain = 1;
 void audio_call_gain(float g)
 {
-    if (fabsf(g - call_gain) > 0.0005f) fprintf(stderr, "audio: call gain %.3f\n", g);
+    if (fabsf(g - call_gain) > 0.0005f) LOGT(LOG_MUSIC, "audio: call gain %.3f\n", g);
     call_gain = g;
 }
 
@@ -201,10 +216,10 @@ int       music_write(const void *data, size_t len) { return s_write(&music, dat
 void      music_close(void) { s_close(&music); }
 int       bt_open(unsigned rate, unsigned channels) { return s_open(&bt, "HASSMIC_BT", "/tmp/hassmic_bt.raw", rate, channels); }
 /* a music plugin's: what it plays into $HASSMIC_PLUG_MUSIC, as the music's (tests/fake_plugins_music.py reads it) */
-int       plug_open(unsigned rate, unsigned channels) { fprintf(stderr, "audio: plugin stream %u Hz, %u ch\n", rate, channels); return s_open(&plug, "HASSMIC_PLUG_MUSIC", "/tmp/hassmic_plug.raw", rate, channels); }
+int       plug_open(unsigned rate, unsigned channels) { LOGT(LOG_MUSIC, "audio: plugin stream %u Hz, %u ch\n", rate, channels); return s_open(&plug, "HASSMIC_PLUG_MUSIC", "/tmp/hassmic_plug.raw", rate, channels); }
 long long plug_queued_us(void) { return s_queued_us(&plug); }
 int       plug_write(const void *data, size_t len) { return s_write(&plug, data, len); }
-void      plug_close(void) { s_close(&plug); fprintf(stderr, "audio: plugin stream closed\n"); }   /* (the tests see a stream's end) */
+void      plug_close(void) { s_close(&plug); LOGT(LOG_MUSIC, "audio: plugin stream closed\n"); }   /* (the tests see a stream's end) */
 long long bt_queued_us(void) { return s_queued_us(&bt); }
 int       bt_write(const void *data, size_t len) { return s_write(&bt, data, len); }
 void      bt_close(void) { s_close(&bt); }

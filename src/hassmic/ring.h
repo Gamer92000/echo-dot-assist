@@ -35,7 +35,7 @@ int  ring_effect_listed(int i);            /* offered to Home Assistant: not "Sp
 int  ring_generate(const char *dir);
 /* run: plays (op "-s") or stops ("-u") a pattern, ledctrl's options.  Looks whether the installed set is this build's.
  * reloaded: after ring_reload, without the module's lock (custom_changed: ring_custom() or ring_per_led() is not
- * what it was) */
+ * what it was); and with 0 for a ledcontroller that started again by itself (binary sets), which has forgotten its level */
 void ring_start(void (*run)(const char *op, const char *name), void (*reloaded)(int custom_changed));
 int  ring_custom(void);                     /* ours are in ledcontroller: Home Assistant gets the light */
 int  ring_assistant_steps(void);            /* and "hassmic_assist_NN": stock's volume_step-NN in cyan */

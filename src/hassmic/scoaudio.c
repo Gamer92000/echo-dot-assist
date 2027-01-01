@@ -27,6 +27,7 @@
 #include "cvsd.h"
 #include "msbc.h"
 #include "hci.h"
+#include "logread.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -52,14 +53,20 @@ static atomic_int running, threads;     /* the media runs; how many of its threa
 static unsigned hci_handle;
 static int codec = SCO_CVSD;            /* this call's */
 
+static void kind_look(void)
+{
+    if (kind >= 0) return;                                              /* (tests/unit/scoaudio_test.c sets it) */
+    const char *e = getenv("HASSMIC_SCO");
+    if (e && !strcmp(e, "hci")) kind = SCO_HCI;
+    else if (e && !strcmp(e, "none")) kind = SCO_NONE;
+    else kind = audio_sco_native() ? board.sco : SCO_NONE;              /* the PC's stand-in has none but over HCI */
+}
+
+/* once: several threads ask first at the same time */
 static int kind_now(void)
 {
-    if (kind < 0) {
-        const char *e = getenv("HASSMIC_SCO");
-        if (e && !strcmp(e, "hci")) kind = SCO_HCI;
-        else if (e && !strcmp(e, "none")) kind = SCO_NONE;
-        else kind = audio_sco_native() ? board.sco : SCO_NONE;     /* the PC's stand-in has none but over HCI */
-    }
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, kind_look);
     return kind;
 }
 
@@ -262,7 +269,7 @@ static int pcm_open(const char *name, int capture, unsigned ch, unsigned rate)
         fprintf(stderr, "phone: %s: sw params: %s\n", path, strerror(errno)); close(fd); return -1;
     }
     if (capture) ioctl(fd, SNDRV_PCM_IOCTL_START);
-    fprintf(stderr, "phone: %s open, %u ch, %u Hz, period %u, buffer %u\n", path, ch, rate, period, buffer);
+    LOGT(LOG_BLUETOOTH, "phone: %s open, %u ch, %u Hz, period %u, buffer %u\n", path, ch, rate, period, buffer);
     return fd;
 }
 
@@ -485,7 +492,7 @@ static int do_start(unsigned handle, int c, void (*rx)(const int16_t *, size_t))
         ok = !spawn(hci_play, NULL);
     }
     if (!ok) { fprintf(stderr, "phone: the call's audio did not start (%s)\n", sco_kind()); do_stop(); return -1; }
-    fprintf(stderr, "phone: call audio runs (%s, %s)\n", sco_kind(), codec == SCO_MSBC ? "mSBC" : "CVSD");
+    LOGT(LOG_BLUETOOTH, "phone: call audio runs (%s, %s)\n", sco_kind(), codec == SCO_MSBC ? "mSBC" : "CVSD");
     return 0;
 }
 
@@ -497,7 +504,7 @@ static void do_stop(void)
     for (int i = 0; i < 40 && atomic_load(&threads); i++) usleep(25000);
     if (atomic_load(&threads)) fprintf(stderr, "phone: the call's audio threads did not end within a second (ebc: the last closes it)\n");
     if (k == SCO_PCM) route(0);
-    fprintf(stderr, "phone: call audio stopped\n");
+    LOGT(LOG_BLUETOOTH, "phone: call audio stopped\n");
 }
 
 /* Start and stop on a thread of their own: opening the devices and waiting for the last call's audio threads (a

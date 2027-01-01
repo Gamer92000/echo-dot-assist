@@ -127,6 +127,17 @@ the app's own recorders opened for all three sources it offered, but only `VOICE
 "Automatic" took) delivered nothing. Why they are silent is inferred from docs/re-checkers.md (one consumer of the
 ASR pipeline, no pipeline for the others), not measured.
 
+On Android 7.1 (checkers, cronos, crown) the app was refused beside `VOICE_RECOGNITION`: `AudioRecord: start() status
+-38` at every try (issue #492, cronos). Fire OS's policy there starts a second recorder only where it or every running
+one is on HOTWORD, 2999 or 3000 (docs/re-checkers.md "Calls"; cronos' `libaudiopolicymanagerdefault.so` is checkers'
+byte for byte). So hassmic records on HOTWORD there for as long as `kiosk_mic` is on (`audio_android.c` `hot_wanted`),
+the same ASR pipeline. Athena stays on `VOICE_RECOGNITION`, as measured above. Not yet tried on an Echo: the app's
+recording and the wake word beside each other on these three. While the app records, a call of hassmic's own gets no
+`VOICE_COMMUNICATION` recorder (the policy refuses a second one) and takes the assistant's microphone (`callmic_open`).
+Where HOTWORD fails for the moment hassmic takes `VOICE_RECOGNITION`, beside which the policy refuses whichever of the
+two came second, and tries HOTWORD again and again for as long as `kiosk_mic` is on (`hot_later_by`: after 10 s, later
+up to 10 min; at once where `VOICE_RECOGNITION` delivers nothing, the app having been first).
+
 ## Internet access
 
 The firewall invariant stays (`lockdown.sh`): every process on the Echo may reach local addresses only, hassmic's group

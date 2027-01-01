@@ -276,7 +276,7 @@ An update never changes this: only running the system install again does.
 
 - Most models: run `scripts/install-system.sh` again.
 - Echo Shows: the same, which flashes the boot image again, from fastboot as at the first install.
-- Echo Dot 5: build and flash again from its firmware ZIP.
+- Echo Dot 5 (with or without clock): build and flash again from its firmware ZIP.
 - Echo 4: again from its firmware bundle, by gamer-firebreak.
 
 Each model's steps: its page under `devices/` ([Install and setup](Install-and-setup.md)). What each level does and

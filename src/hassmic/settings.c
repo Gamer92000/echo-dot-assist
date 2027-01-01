@@ -14,6 +14,7 @@
 #include "btout.h"
 #include "micend.h"
 #include "micgain.h"
+#include "display.h"
 #include "ring.h"
 #include "ringlive.h"
 #include "ringstop.h"
@@ -32,6 +33,10 @@
 #include "buttons.h"
 #include "hfp.h"
 #include "radio.h"
+#include "logread.h"
+#include "clock.h"
+#include "wakeclip.h"
+#include <pthread.h>
 #include <ctype.h>
 #include <limits.h>
 #include <math.h>
@@ -39,6 +44,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+#include <unistd.h>
 
 const char *const denoise_names[4] = { "Off", "Low", "Medium", "High" };
 static const char *const denoise_values[4] = { "off", "low", "medium", "high" };
@@ -51,10 +58,16 @@ static const char *const timer_sounds[4] = { "timer", "alarm", "beep", "custom" 
 static const char *const music_pages[3] = { "off", "face", "home" };    /* screen_music_page(): src/ui MP_OFF, MP_FACE, MP_HOME */
 /* the aligner's languages first (tools/wakealign/build.sh; main.c speech_locale), then those it has no model for yet,
  * which it leaves out (the zone's, else the word's own, as before they were listed; issue #176): the screen's date
- * speaks them all (src/ui/lang.c).  Stored by name, so the list may grow */
+ * speaks them all but Japanese (src/ui/lang.c).  Stored by name, so the list may grow */
 static const char *const speech_langs[] = { "auto", "de", "en", "fr", "es", "ja", "it", "pt", "nl", "sv", "da", "nb", "fi", "pl", "ro" };
 #define SPEECH_LANGS ((int)(sizeof speech_langs / sizeof *speech_langs))
 static _Atomic int speech_lang;                         /* read without the lock: the aligner's and the screen's threads */
+/* the screen's date in another language than the one spoken (issue #496: Portuguese has no aligner sounds, Spanish ones
+ * do for it): those src/ui/lang.c writes, so no Japanese (the firmware's Roboto has no kanji: it came out English).
+ * auto: as speech_language.  Stored by name too */
+static const char *const date_langs[] = { "auto", "de", "en", "fr", "es", "it", "pt", "nl", "sv", "da", "nb", "fi", "pl", "ro" };
+#define DATE_LANGS ((int)(sizeof date_langs / sizeof *date_langs))
+static _Atomic int date_lang;                           /* read without the lock: the screen's thread */
 static int wake_adapt = 1;
 
 const struct bt_lang bt_langs[] = {
@@ -88,7 +101,7 @@ static int light_sensor;                                /* off: auto brightness 
 #endif
 static int kiosk_net = 1;                                 /* lockdown.sh reads it from state/config */
 static int wifi_roam = 1;                                 /* root's roam.sh reads it from state/config */
-static int kiosk_mic;                                     /* off: main.sh keeps RECORD_AUDIO from the app; it reads state/config */
+static atomic_int kiosk_mic;                              /* off: main.sh keeps RECORD_AUDIO from the app; it reads state/config */
 static int kiosk_cam;                                     /* off: and CAMERA */
 static int kiosk_dlna;                                    /* off: lockdown.sh admits the app's DLNA renderer only on "=on" */
 static int thread_nat64, thread_pd, thread_csl;            /* off: root's main.sh reads them (radio_watch) */
@@ -116,6 +129,108 @@ static int adaptive_colour, loading_preset;
 static const char *state_dir(void) { const char *e = getenv("HASSMIC_STATE"); return e ? e : "/data/local/hassmic/state"; }
 static void path(char *out, size_t cap, const char *file) { snprintf(out, cap, "%s/%s", state_dir(), file); }
 
+/* ---------------------------------------------------------------- the log's detail, off again after a day (issue #363) */
+
+static int log_detail[LOG_TOPICS];                      /* log_requests .. log_lights, as state/config has them */
+static int log_words_v;                                 /* log_words as stored: logread.c's own may be forced on (tests) */
+/* When the detail goes off: state/log_until, "<boot id> <CLOCK_BOOTTIME ms> <wall s, 0 none>".  Within one boot the
+ * boot's own clock (the wall clock jumps when root sets it); after a reboot the wall clock, once it is set (Home
+ * Assistant's, NTP's), and until then the detail stays on, a day of this boot at the most: a reboot is often part of
+ * the trouble it is on for, and an Echo that never gets the time again must not keep it for good.  A deadline with no
+ * wall time (the clock was never set while it ran: Wyoming, no time from anyone) lasts a day of the next boot.  Written on
+ * a switch and once more when the clock comes: not per tick, /data is flash */
+static struct { char boot[48]; long long boot_ms, wall; int read, mine; } until;
+static int settings_write(void);                 /* settings_save's, 0 written */
+
+static long long detail_ms(void) { const char *e = getenv("HASSMIC_LOG_DETAIL_MS"); return e ? atoll(e) : 24LL * 3600 * 1000; }  /* tests */
+static long long boottime_ms(void) { struct timespec t; clock_gettime(CLOCK_BOOTTIME, &t); return t.tv_sec * 1000LL + t.tv_nsec / 1000000; }
+static const char *this_boot(void)
+{
+    static char id[48];
+    if (!id[0]) {
+        const char *e = getenv("HASSMIC_BOOT_ID"); FILE *f = fopen(e ? e : "/proc/sys/kernel/random/boot_id", "r");
+        if (!f || !fgets(id, sizeof id, f)) snprintf(id, sizeof id, "-");
+        if (f) fclose(f);
+        id[strcspn(id, "\n ")] = 0;
+        if (!id[0]) snprintf(id, sizeof id, "-");
+    }
+    return id;
+}
+static void until_write(void)
+{
+    char p[300], t[120]; path(p, sizeof p, "log_until");
+    int n = snprintf(t, sizeof t, "%s %lld %lld\n", until.boot, until.boot_ms, until.wall);
+    if (statefile_write(p, 0666, t, (size_t)n)) fprintf(stderr, "log: cannot write %s\n", p);
+}
+static void log_arm(void)
+{
+    snprintf(until.boot, sizeof until.boot, "%s", this_boot());
+    until.boot_ms = boottime_ms() + detail_ms();
+    until.wall = clock_synced() ? (long long)time(NULL) + detail_ms() / 1000 : 0;
+    until.read = 1; until.mine = 1; until_write();
+}
+/* the deadline's boot is this one: by the boot id, or, where none can be read ("-" in every boot), only one this run
+ * armed itself (CLOCK_BOOTTIME starts again at a reboot: another boot's would last as long as that one had been up) */
+/* No boot id ("-": none readable) is this boot's only where its uptime is past the moment it was armed (a day before
+ * its deadline): a plain restart of hassmic keeps its day, a deadline armed further on in uptime is another boot's.
+ * One that only looks this boot's (a later boot up longer than that) goes off by the wall clock too (settings_log_tick) */
+static int same_boot(void)
+{
+    if (until.mine) return 1;
+    if (strcmp(until.boot, "-")) return !strcmp(until.boot, this_boot());
+    return !strcmp(this_boot(), "-") && boottime_ms() >= until.boot_ms - detail_ms();
+}
+static void until_read(void)
+{
+    char p[300]; path(p, sizeof p, "log_until"); FILE *f = fopen(p, "r");
+    until.read = 1; until.mine = 0;
+    if (!f || fscanf(f, "%47s %lld %lld", until.boot, &until.boot_ms, &until.wall) != 3) until.boot[0] = 0, until.boot_ms = until.wall = 0;
+    if (f) fclose(f);
+}
+
+/* core_lock held: main.c's volume_led_thread, every 10 s */
+void settings_log_tick(void)
+{
+    int any = 0;
+    for (int i = 0; i < LOG_TOPICS; i++) any |= log_detail[i];
+    if (!any || log_topics_forced()) return;
+    if (!until.read) until_read();
+    /* on with no deadline (state/config by hand, or its write failed): a day from now, armed here only (never by a
+     * look at the page), and in memory too where the flash refuses the file */
+    if (!until.boot[0]) log_arm();
+    long long now = boottime_ms(); const char *why = NULL;
+    if (same_boot()) {
+        if (now >= until.boot_ms) why = "a day after it was switched on";
+        else if (!strcmp(until.boot, "-") && until.wall && clock_synced() && (long long)time(NULL) >= until.wall) why = "a day after it was switched on";
+        else if (!until.wall && clock_synced()) { until.wall = (long long)time(NULL) + (until.boot_ms - now) / 1000; until_write(); }
+    } else if (until.wall && clock_synced()) { if ((long long)time(NULL) >= until.wall) why = "a day after it was switched on"; }
+    else if (now >= detail_ms())                        /* (no clock now, or none when it was armed: a day of this boot) */
+        why = until.wall ? "after a restart, a day up without the time: its day is over for sure"
+            : "a day up since a restart, switched on before the Echo knew the time";
+    if (!why) return;
+    for (int i = 0; i < LOG_TOPICS; i++) { log_detail[i] = 0; log_topic_set((enum log_topic)i, 0); }
+    fprintf(stderr, "log: detail switched off again, %s\n", why);
+    /* the deadline goes only once state/config says off: with it gone and the config still on (a full flash, a kill
+     * in between), the next start armed a new day, again and again */
+    if (!settings_write()) { char p[300]; path(p, sizeof p, "log_until"); unlink(p); until.read = 0; }
+    core_settings_changed();
+}
+
+/* seconds until the detail goes off (the page), -1 when none is on, -2 not known until the clock is set (another
+ * boot's deadline: the tick keeps it on until then) */
+long settings_log_left(void)
+{
+    int any = 0;
+    for (int i = 0; i < LOG_TOPICS; i++) any |= log_detail[i];
+    if (!any || log_topics_forced()) return -1;
+    if (!until.read) until_read();                      /* (only read: the tick arms one that is missing) */
+    if (!until.boot[0]) return (long)(detail_ms() / 1000);
+    if (same_boot()) { long long l = (until.boot_ms - boottime_ms()) / 1000; return l > 0 ? (long)l : 0; }
+    if (!until.wall) { long long up = (detail_ms() - boottime_ms()) / 1000; return up > 0 ? (long)up : 0; }   /* (armed without the time: a day of this boot) */
+    if (!clock_synced()) return -2;                     /* on until the clock is set, then as long as is left (a day up at most) */
+    long long l = until.wall - (long long)time(NULL); return l > 0 ? (long)l : 0;
+}
+
 static int colour_supported(void) { return board.adaptive_colour || getenv("HASSMIC_FAKE_ADAPTIVE_COLOUR"); }
 
 static int colour_actual(void)
@@ -128,13 +243,17 @@ static int colour_actual(void)
     return n == 2 && v[1] == '\n' && (v[0] == '0' || v[0] == '1') ? v[0] - '0' : -1;
 }
 
+/* what the clock face shows when nothing else does (display.h): the time, or the last thing shown */
+static const char *const clock_face_values[] = { "clock", "temperature" };
+
 /* ---------------------------------------------------------------- the table */
 
-enum id { WAKE_ENGINE, SPEECH_LANG, WAKE_ADAPT, MIC_LEVEL, DENOISE, WAKE_SOUND, SOUND_TOUCH, SOUND_MICS_OFF, SOUND_MICS_ON, SOUND_VOLUME, SOUND_BT_ON, SOUND_BT_OFF, WAKE_SOUND_REMOVAL, MUTE, DND, TIMER_RING, TIMER_SOUND, TIMER_STOP_ANY, TIMER_STOP_OTHERS, STOP_ENDS, ANSWER_VOICE, MULTI_PRESS, WAKE_IN_REQ, END_REQ, BT_ANNOUNCE, BT_LANG, LED_AUTO, LED_LEVEL, RING_ROT, BAND, MUSIC_PAGE, SCR_AUTO, SCR_LEVEL, SCR_ADJUST, SCR_COLOUR, SCREEN_TEXT, SCREEN_HOLD, SCREEN_TIMERS, SCR_SLEEP, SCR_CLOCK, SCR_MOTION_KEEP, SCR_MOTION_WAKE, ARB, ARB_RING, ARB_MODE, ARB_AUTO, ARB_WINDOW, ARB_OFFSET, SOUND, WHISPER, WAKE_EVENTS, PLUGINS, COMMUNITY, REQUEST_TEXT, RING_LIVE, WIFI_MOTION,
-          WIFI_SENS, ULTRASOUND_MOTION, ULTRASOUND_RANGE, ULTRASOUND_SENS, WIFI_SIGNAL, AMBIENT_TEMP, AUDIO_JACK, LIGHT_SENSOR, BT_PROXY, BT_AUDIO, BT_SPEAKER, BT_OUT_DELAY, BT_OUT_AWAKE, BT_OUT_STAY, DROPIN, DROPIN_ANSWER, BT_CALLS, UPDATES, HTTPS_VERIFY, NTP_ON, WIFI_ROAM, KIOSK_NET, KIOSK_MIC, KIOSK_CAM, KIOSK_DLNA, RADIO, THREAD_ROLE, ZIGBEE_ROLE, THREAD_NAT64, THREAD_PD, THREAD_CSL, RADIO_PROGRAM, SS_UNPAIRED, EQ_BASS, EQ_MID, EQ_TREBLE, SPK_GAIN, DUCK, DUCK_OTHERS, VOLUME, VOL_SPLIT,
+enum id { WAKE_ENGINE, SPEECH_LANG, WAKE_ADAPT, WAKE_CLIPS, MIC_LEVEL, DENOISE, WAKE_SOUND, SOUND_TOUCH, SOUND_MICS_OFF, SOUND_MICS_ON, SOUND_VOLUME, SOUND_BT_ON, SOUND_BT_OFF, WAKE_SOUND_REMOVAL, MUTE, DND, TIMER_RING, TIMER_SOUND, TIMER_STOP_ANY, TIMER_STOP_OTHERS, STOP_ENDS, STOP_CHECK, ANSWER_VOICE, MULTI_PRESS, BUTTON_RESET, WAKE_IN_REQ, END_REQ, BT_ANNOUNCE, BT_LANG, LED_AUTO, LED_LEVEL, OFFLINE_RING, CLOCK_ON, CLOCK_LEVEL, CLOCK_MODE, CLOCK_TIMERS, CLOCK_AUTO, CLOCK_LEAST, CLOCK_12H, RING_ROT, BAND, MUSIC_PAGE, SCR_AUTO, SCR_LEVEL, SCR_ADJUST, SCR_COLOUR, SCREEN_TEXT, SCREEN_HOLD, SCREEN_TIMERS, SCR_SLEEP, SCR_CLOCK, DATE_LANG, SCR_MOTION_KEEP, SCR_MOTION_WAKE, ARB, ARB_RING, ARB_MODE, ARB_AUTO, ARB_WINDOW, ARB_OFFSET, SOUND, WHISPER, WAKE_EVENTS, PLUGINS, COMMUNITY, REQUEST_TEXT, RING_LIVE, WIFI_MOTION,
+          WIFI_SENS, ULTRASOUND_MOTION, ULTRASOUND_RANGE, ULTRASOUND_SENS, WIFI_SIGNAL, AMBIENT_TEMP, AUDIO_JACK, LIGHT_SENSOR, BT_PROXY, BT_AUDIO, BT_RECONNECT, BT_SPEAKER, BT_OUT_DELAY, BT_OUT_AWAKE, BT_OUT_STAY, DROPIN, DROPIN_ANSWER, BT_CALLS, UPDATES, HTTPS_VERIFY, NTP_ON, WIFI_ROAM, KIOSK_NET, KIOSK_MIC, KIOSK_CAM, KIOSK_DLNA, RADIO, THREAD_ROLE, ZIGBEE_ROLE, THREAD_NAT64, THREAD_PD, THREAD_CSL, RADIO_PROGRAM, SS_UNPAIRED, EQ_BASS, EQ_MID, EQ_TREBLE, SPK_GAIN, DUCK, DUCK_OTHERS, VOLUME, VOL_SPLIT,
           ASSIST_LINK, ASSIST_LEVEL, ASSIST_OFFSET, SOUNDS_LINK, SOUNDS_LEVEL, SOUNDS_OFFSET, TIMER_LINK, TIMER_LEVEL, TIMER_OFFSET,
           CALL_LINK, CALL_LEVEL, CALL_OFFSET,
-          VOL_EVEN, BT_NOTE_NAME, NSET };
+          VOL_EVEN, VOL_STEP, BT_NOTE_NAME,
+          LOG_WORDS, LOG_REQ, LOG_ARB, LOG_MUS, LOG_BT, LOG_NET, LOG_PLUG, LOG_LIGHT, NSET };
 
 /* Features ("Features" group, feature = 1): Home Assistant lists their entities only while they are on (proto_esphome.c
  * listed()); everything else here is on the settings page only, except what Home Assistant always shows (wake sound,
@@ -147,6 +266,10 @@ static const struct setting table[NSET] = {
     [SPEECH_LANG] = { "speech_language", "Language you speak", "Wake word", NULL, S_CHOICE, 0, 0, 1, 0 },
     /* the aligner's speaker adaptation (wakealign.h, main.c align_thread): learnt from this home's requests */
     [WAKE_ADAPT]  = { "wake_word_adaptation", "Learn how the wake word is said here", "Wake word", NULL, S_BOOL, 0, 1, 1, 0 },
+    /* wakeclip.c (issue #356): what the engine heard before each wake word, kept on the Echo for the owner to train
+     * false wakes away.  Off; not exported (seconds of the room's sound before every wake word: each Echo's owner
+     * switches it there); no entity */
+    [WAKE_CLIPS]  = { "wake_clips", "Keep wake word clips", "Wake word", NULL, S_BOOL, 0, 1, 0, 0 },
     [MIC_LEVEL]   = { "mic_level", "Mic level", "Voice", "dBFS", S_INT, MICGAIN_LEVEL_MIN, MICGAIN_LEVEL_MAX, 1, 0 },
     [DENOISE]     = { "noise_reduction", "Noise reduction", "Voice", NULL, S_CHOICE, 0, 0, 1, 0 },
     [WAKE_SOUND]  = { "wake_sound", "Wake sound", "Voice", NULL, S_CHOICE, 0, 0, 1, 0 },
@@ -172,7 +295,13 @@ static const struct setting table[NSET] = {
     [TIMER_STOP_OTHERS] = { "timer_stop_from_others", "A stop another Echo heard ends the ring", "Voice", NULL, S_BOOL, 0, 1, 1, 0 },
     /* buttons.c keeps it: double press of the action button = next, triple = previous; a single press waits 450 ms */
     [MULTI_PRESS] = { "multi_press", "Double and triple press of the action button", "Voice", NULL, S_BOOL, 0, 1, 1, 0 },
+    /* issue #429: off, the action button held resets nothing; root reads the line too and stops Amazon's own reset at
+     * 21 s (main.sh stock_reset), so the name and "off" are its as well */
+    [BUTTON_RESET] = { "button_reset", "Factory reset by holding the action button", "Voice", NULL, S_BOOL, 0, 1, 1, 0 },
     [STOP_ENDS]   = { "stop_ends_listening", "Stop after the wake word ends listening", "Voice", NULL, S_BOOL, 0, 1, 1, 0 },
+    /* main.c stop_keyword (issue #395): on, a "stop" only counts once the voice ended right after it (and alexa-de-DE's
+     * score was high enough); off, every one at once, as before */
+    [STOP_CHECK]  = { "stop_check", "Check that stop was said alone", "Voice", NULL, S_BOOL, 0, 1, 1, 0 },
     /* main.c core_transcript (issue #240): "<wake word>, answer" answers a ringing Drop In or plugin's call too, in a run
      * this Echo's own wake word began.  No entity in Home Assistant (the page, an import, a preset set it): Home
      * Assistant may not grant itself what it lets it do (SECURITY.md) */
@@ -185,8 +314,18 @@ static const struct setting table[NSET] = {
     [BT_LANG]     = { "bluetooth_announcement_language", "Announcement language", "Bluetooth", NULL, S_CHOICE, 0, 0, 1, 0 },
     [LED_AUTO]    = { "led_auto_brightness", "LED auto brightness", "Lights", NULL, S_BOOL, 0, 1, 1, 0 },
     [LED_LEVEL]   = { "led_brightness", "LED brightness", "Lights", "%", S_INT, 0, 100, 1, 0 },
+    /* main.c offline_tick (discussion #498).  Off: red light for as long as Home Assistant is away, at night too */
+    [OFFLINE_RING] = { "offline_ring", "Show when Home Assistant is disconnected", "Lights", NULL, S_BOOL, 0, 1, 1, 0 },
     /* ring.c keeps it: where the light's fill starts.  Not exported: it is for how this Echo stands */
     [RING_ROT]    = { "ring_rotation", "Light ring rotation", "Lights", "LEDs", S_INT, 0, 23, 0, 0 },   /* settings_max() */
+    /* the clock display (display.h): the matrix of the Dot 5 with clock, the entities always with it */
+    [CLOCK_ON]    = { "clock_display", "Clock display", "Lights", NULL, S_BOOL, 0, 1, 1, 0 },
+    [CLOCK_LEVEL] = { "clock_brightness", "Clock brightness", "Lights", "%", S_INT, 0, 100, 1, 0 },
+    [CLOCK_MODE]  = { "clock_face", "Clock face", "Lights", NULL, S_CHOICE, 0, 0, 1, 0 },
+    [CLOCK_TIMERS] = { "clock_timers", "Timers on the clock", "Lights", NULL, S_BOOL, 0, 1, 1, 0 },
+    [CLOCK_AUTO]  = { "clock_auto_brightness", "Clock auto brightness", "Lights", NULL, S_BOOL, 0, 1, 1, 0 },
+    [CLOCK_LEAST] = { "clock_darkest", "Darkest level", "Lights", "%", S_INT, 1, 100, 1, 0 },
+    [CLOCK_12H]   = { "clock_12h", "12-hour clock", "Lights", NULL, S_BOOL, 0, 1, 1, 0 },
     /* screen.c tells the UI (src/ui/scene.c music_page_tick): the Playing tab in place of the face, or of the home app
      * too, while a track plays; only where the model has the UI */
     [MUSIC_PAGE]  = { "music_on_screen", "Music on the screen while it plays", "Lights", NULL, S_CHOICE, 0, 0, 1, 0 },
@@ -207,6 +346,8 @@ static const struct setting table[NSET] = {
     [SCREEN_TIMERS] = { "screen_timers", "Timers on screen", "Lights", NULL, S_BOOL, 0, 1, 1, 0 },
     /* screen.c, the UI's face.c: a screen saver, the time and date across the screen where it went dark */
     [SCR_CLOCK]   = { "screen_clock", "Clock when idle", "Lights", NULL, S_BOOL, 0, 1, 1, 0 },
+    /* screen.c "lg": the date under that clock and in the drawer, on every Echo with the screen UI */
+    [DATE_LANG]   = { "date_language", "Date language", "Lights", NULL, S_CHOICE, 0, 0, 1, 0 },
     /* the screen's timeout in place of stock's 5 min (mic off and Do not disturb: 1 min at most); 0 never: ring_band.c
      * sets it, or with the clock on over our own screen, the UI counts it */
     [SCR_SLEEP]   = { "screen_sleep_minutes", "Screen sleeps after", "Lights", "min", S_INT, 0, 120, 1, 0 },
@@ -254,6 +395,9 @@ static const struct setting table[NSET] = {
      * scanner running: the proxy is no entity.  Phones, the speaker and Improv keep the controller */
     [BT_PROXY]    = { "bluetooth_proxy", "Bluetooth proxy", "Features", NULL, S_BOOL, 0, 1, 1, 1 },
     [BT_AUDIO]    = { "bluetooth_audio", "Bluetooth audio from phones", "Features", NULL, S_BOOL, 0, 1, 1, 1 },
+    /* a2dp.c keeps it: phones and other sources paged again after a link loss or a restart, as stock did (issue
+     * #324); a choice about how the house's phones behave, so exported */
+    [BT_RECONNECT] = { "bluetooth_reconnect", "Reconnect to phones", "Bluetooth", NULL, S_BOOL, 0, 1, 1, 0 },
     [BT_NOTE_NAME] = { "bluetooth_note_name", "Use the note as the Bluetooth name", "Bluetooth", NULL, S_BOOL, 0, 1, 0, 0 },
     [BT_SPEAKER]  = { "bluetooth_speaker", "Play on a Bluetooth speaker", "Features", NULL, S_BOOL, 0, 1, 1, 1 },
     /* what the speaker adds to the Echo's latency, for Sendspin's sync: a2dp.c keeps it (state/bt_speaker), per speaker
@@ -329,6 +473,8 @@ static const struct setting table[NSET] = {
     [VOL_SPLIT]   = { "separate_volumes", "Separate volumes", "Sound", NULL, S_BOOL, 0, 1, 1, 1 },
     /* main.c vol_even: what each volume sounds like, so exported (two Echos of a room at one number sound alike) */
     [VOL_EVEN]    = { "even_volume", "Even volume steps", "Sound", NULL, S_BOOL, 0, 1, 1, 0 },
+    /* main.c vol_step: a press of a volume button, for the main volume and a kind's own alike (issue #425) */
+    [VOL_STEP]    = { "volume_button_step", "Volume button step", "Sound", "%", S_INT, 1, VOL_STEP_MAX, 1, 0 },
     [ASSIST_LINK] = { "assistant_volume_linked", "Voice replies follow the music volume", "Sound", NULL, S_BOOL, 0, 1, 1, 1 },
     [ASSIST_LEVEL] = { "assistant_volume", "Voice replies volume", "Sound", "%", S_INT, 0, 100, 0, 0 },
     [ASSIST_OFFSET] = { "assistant_volume_offset", "Voice replies above the music", "Sound", NULL, S_INT, -VOL_OFFSET_MAX, VOL_OFFSET_MAX, 1, 0 },
@@ -341,16 +487,31 @@ static const struct setting table[NSET] = {
     [CALL_LINK]   = { "call_volume_linked", "Calls follow the music volume", "Sound", NULL, S_BOOL, 0, 1, 1, 1 },
     [CALL_LEVEL]  = { "call_volume", "Call volume", "Sound", "%", S_INT, 0, 100, 0, 0 },
     [CALL_OFFSET] = { "call_volume_offset", "Calls above the music", "Sound", NULL, S_INT, -VOL_OFFSET_MAX, VOL_OFFSET_MAX, 1, 0 },
+    /* What boot.log keeps (logread.h, issue #363).  The words: off by default, so what was said and answered is not
+     * kept on the Echo; exported, a household's choice.  The detail of each topic: off, and off again detail_ms() (a day)
+     * after the last was switched on (settings_log_tick): a switch left on from one evening's trouble wrote the flash for
+     * months.  Not exported: for one Echo's trouble.  In LOG_REQ.. order = enum log_topic's */
+    [LOG_WORDS]   = { "log_words", "Words and names in the log", "Log", NULL, S_BOOL, 0, 1, 1, 0 },
+    [LOG_REQ]     = { "log_requests", "Requests and wake words in detail", "Log", NULL, S_BOOL, 0, 1, 0, 0 },
+    [LOG_ARB]     = { "log_arbitration", "Arbitration and Drop In in detail", "Log", NULL, S_BOOL, 0, 1, 0, 0 },
+    [LOG_MUS]     = { "log_music", "Music and volume in detail", "Log", NULL, S_BOOL, 0, 1, 0, 0 },
+    [LOG_BT]      = { "log_bluetooth", "Bluetooth in detail", "Log", NULL, S_BOOL, 0, 1, 0, 0 },
+    [LOG_NET]     = { "log_network", "Network and links in detail", "Log", NULL, S_BOOL, 0, 1, 0, 0 },
+    [LOG_PLUG]    = { "log_plugins", "Plugins in detail", "Log", NULL, S_BOOL, 0, 1, 0, 0 },
+    [LOG_LIGHT]   = { "log_lights", "Lights, screen and sensors in detail", "Log", NULL, S_BOOL, 0, 1, 0, 0 },
 };
 
 static int present(enum id i)
 {
     switch (i) {
-    case BT_ANNOUNCE: case BT_LANG: case BT_PROXY: case BT_AUDIO: case BT_SPEAKER: case BT_OUT_DELAY: case BT_OUT_AWAKE: case BT_OUT_STAY: return ble_present();
+    case BT_ANNOUNCE: case BT_LANG: case BT_PROXY: case BT_AUDIO: case BT_RECONNECT: case BT_SPEAKER: case BT_OUT_DELAY: case BT_OUT_AWAKE: case BT_OUT_STAY: return ble_present();
     case WHISPER: return core_whisper_model();
     case SOUND: return sound_model() != SOUND_NONE;               /* the firmware has one on every model so far */
     case LIGHT_SENSOR: return core_lux() == core_lux();          /* a light sensor: not NAN */
     case LED_AUTO: return core_led_has_auto();
+    case CLOCK_ON: case CLOCK_LEVEL: case CLOCK_LEAST: return display_present();
+    case CLOCK_MODE: case CLOCK_TIMERS: case CLOCK_12H: return display_present();
+    case CLOCK_AUTO: return display_present();         /* (never by a reading: one that failed would lose the setting) */
     case WIFI_MOTION: case WIFI_SENS: return wifimotion_present();
     case WIFI_SIGNAL: return wifirssi_present();
     case ULTRASOUND_MOTION: case ULTRASOUND_RANGE: case ULTRASOUND_SENS: return ultrasound_present();
@@ -363,7 +524,7 @@ static int present(enum id i)
     case BT_NOTE_NAME: return ble_present();
     case SS_UNPAIRED: return core_sendspin_port != 0;
     case SPK_GAIN: return spkgain_present();
-    case MULTI_PRESS: return !board.action_combo;               /* the Shows: no action key, the volume pair stands in */
+    case MULTI_PRESS: case BUTTON_RESET: return !board.action_combo;               /* the Shows: no action key, the volume pair stands in */
     case BAND: return ring_band_rows(-1) >= 0;
     case MUSIC_PAGE: return screen_ui();
     case KIOSK_NET: case KIOSK_MIC: case KIOSK_CAM: case KIOSK_DLNA: return board.kiosk;
@@ -374,35 +535,56 @@ static int present(enum id i)
     case SCREEN_TEXT: return screen_words_on(-1) >= 0;
     case SCREEN_HOLD: return screen_words_hold(-1) >= 0;
     case SCREEN_TIMERS: return screen_timers_on(-1) >= 0;
-    case SCR_CLOCK: return screen_clock(-1) >= 0;
+    case SCR_CLOCK: case DATE_LANG: return screen_clock(-1) >= 0;
     case SCR_SLEEP: return screen_sleep_min(-1) >= 0;
     case SCR_MOTION_KEEP: return screen_motion_keep(-1) >= 0 && wifimotion_present();
     case SCR_MOTION_WAKE: return screen_motion_wake(-1) >= 0 && wifimotion_present();
     case RING_ROT: return ring_band_rows(-1) < 0;                 /* LEDs to turn: the Dots' ring, not the band */
+    case WAKE_CLIPS: return core_local_wake;                      /* -w remote: no engine here, no ring */
     default: return 1;
     }
 }
 
 float settings_duck_gain(void) { return powf(10.0f, -(float)duck_db / 20.0f); }
 
-static int ids[NSET], nids = -1;
-static void index_table(void)
+/* The settings this Echo has, in display order: looked up once, and again as root's backlight helper, which starts beside
+ * hassmic, brings the colour's readback or takes it away.  Asked by any thread, with core_lock or without (settings_on in
+ * align_ahead, live_names_check, ...), so each asker gets a copy of a finished list: filled in place, a setting that is
+ * on could read as off, or as not there, while another thread filled it.  index_mu is held for the copies only:
+ * present() takes other modules' locks and may open a library. */
+struct index { int n, colour, ids[NSET]; };             /* n 0: not looked yet (some settings every Echo has) */
+static pthread_mutex_t index_mu = PTHREAD_MUTEX_INITIALIZER;
+static struct index known;                              /* under index_mu */
+
+static int index_known(struct index *x, int colour)     /* index_mu held */
 {
-    /* Root's backlight helper starts beside hassmic: a service discovered after the first page read still appears. */
-    static int colour_present = -1;
-    int colour = present(SCR_COLOUR);
-    if (nids < 0 || colour != colour_present) {
-        colour_present = colour; nids = 0;
-        for (int i = 0; i < NSET; i++) if (i == SCR_COLOUR ? colour : present(i)) ids[nids++] = i;
-    }
+    if (!known.n || known.colour != colour) return 0;
+    *x = known;
+    return 1;
 }
-int settings_count(void) { index_table(); return nids; }
-/* settings_count takes a snapshot: root may remove its readback while web.c iterates that count under core_lock. */
-const struct setting *settings_at(int i) { if (nids < 0) index_table(); return i >= 0 && i < nids ? &table[ids[i]] : NULL; }
+
+static void index_get(struct index *x)
+{
+    int colour = present(SCR_COLOUR);
+    pthread_mutex_lock(&index_mu);
+    int have = index_known(x, colour);
+    pthread_mutex_unlock(&index_mu);
+    if (have) return;
+    struct index new = { 0, colour, { 0 } };
+    for (int i = 0; i < NSET; i++) if (i == SCR_COLOUR ? colour : present(i)) new.ids[new.n++] = i;
+    pthread_mutex_lock(&index_mu);
+    if (!index_known(x, colour)) *x = known = new;      /* two looked at once: the first one's list stands for both */
+    pthread_mutex_unlock(&index_mu);
+}
+
+/* settings_at goes through the list settings_count last took: the colour may come or go while web.c walks it */
+static struct index walked;                             /* under core_lock */
+int settings_count(void) { index_get(&walked); return walked.n; }
+const struct setting *settings_at(int i) { return i >= 0 && i < walked.n ? &table[walked.ids[i]] : NULL; }
 const struct setting *settings_find(const char *name)
 {
-    index_table();
-    for (int i = 0; i < nids; i++) if (!strcmp(table[ids[i]].name, name)) return &table[ids[i]];
+    struct index x; index_get(&x);
+    for (int i = 0; i < x.n; i++) if (!strcmp(table[x.ids[i]].name, name)) return &table[x.ids[i]];
     return NULL;
 }
 
@@ -417,6 +599,7 @@ int settings_choices(const struct setting *s, const char *const **names)
 {
     switch (s - table) {
     case DENOISE: *names = denoise_values; return 4;
+    case CLOCK_MODE: *names = clock_face_values; return 2;
     case WAKE_SOUND: *names = wake_sounds; return 3;
     case BT_LANG:
         for (int i = 0; i < bt_lang_count; i++) bt_lang_codes[i] = bt_langs[i].code;
@@ -429,6 +612,7 @@ int settings_choices(const struct setting *s, const char *const **names)
     case RADIO_PROGRAM: *names = radio_programs; return 2;
     case WAKE_ENGINE: return core_wake_engines(names);        /* the fixed three and the wake plugins (main.c) */
     case SPEECH_LANG: *names = speech_langs; return SPEECH_LANGS;
+    case DATE_LANG: *names = date_langs; return DATE_LANGS;
     case DROPIN_ANSWER: *names = dropin_answers; return 2;
     case MUSIC_PAGE: *names = music_pages; return 3;
     case TIMER_SOUND: *names = timer_sounds; return 4;
@@ -455,7 +639,9 @@ int settings_get(const struct setting *s)
     switch (s - table) {
     case WAKE_ENGINE: return core_wake_engine(-1);
     case SPEECH_LANG: return speech_lang;
+    case DATE_LANG: return date_lang;
     case WAKE_ADAPT: return wake_adapt;
+    case WAKE_CLIPS: return wakeclip_enable(-1);
     case MIC_LEVEL: return mic_level;
     case DENOISE: return core_mic_denoise(-1);
     case WAKE_SOUND: return core_wake_sound(-1);
@@ -469,14 +655,24 @@ int settings_get(const struct setting *s)
     case TIMER_STOP_ANY: return core_timer_stop_any(-1);
     case TIMER_STOP_OTHERS: return ringstop_from_others(-1);
     case STOP_ENDS: return core_stop_ends_listening(-1);
+    case STOP_CHECK: return core_stop_check(-1);
     case ANSWER_VOICE: return core_answer_by_voice(-1);
     case MULTI_PRESS: return buttons_multi_press(-1);
+    case BUTTON_RESET: return buttons_hold_reset(-1);
     case WAKE_IN_REQ: return core_wake_in_request(-1);
     case END_REQ: return core_end_of_request(-1);
     case BT_ANNOUNCE: return core_bt_announce(-1);
     case BT_LANG: return bt_lang;
     case LED_AUTO: return core_led_auto(-1);
     case LED_LEVEL: return core_led_brightness(-1);
+    case OFFLINE_RING: return core_offline_ring(-1);
+    case CLOCK_ON: return display_on(-1);
+    case CLOCK_LEVEL: return display_level(-1);
+    case CLOCK_MODE: return display_mode(-1);
+    case CLOCK_TIMERS: return display_timers(-1);
+    case CLOCK_AUTO: return display_auto(-1);
+    case CLOCK_LEAST: return display_least(-1);
+    case CLOCK_12H: return display_12h(-1);
     case RING_ROT: return ring_rotation(-1);
     case SOUND: return core_sound(-1);
     case WIFI_MOTION: return wifimotion_enable(-1);
@@ -498,7 +694,7 @@ int settings_get(const struct setting *s)
     case ARB_OFFSET: return arb_offset(INT_MIN);
     case WIFI_ROAM: return wifi_roam;
     case KIOSK_NET: return kiosk_net;
-    case KIOSK_MIC: return kiosk_mic;
+    case KIOSK_MIC: return settings_kiosk_mic();
     case KIOSK_CAM: return kiosk_cam;
     case KIOSK_DLNA: return kiosk_dlna;
     case RADIO: return radio_mode(-1);
@@ -512,6 +708,7 @@ int settings_get(const struct setting *s)
     case EQ_BASS: case EQ_MID: case EQ_TREBLE: return core_eq((int)(s - table) - EQ_BASS);
     case BT_PROXY: return bt_proxy;
     case BT_AUDIO: return bt_audio;
+    case BT_RECONNECT: return a2dp_reconnect(-1);
     case BT_NOTE_NAME: return settings_bluetooth_note_name();
     case BT_SPEAKER: return bt_speaker;
     case BT_OUT_DELAY: return a2dp_out_delay(-1);
@@ -533,6 +730,7 @@ int settings_get(const struct setting *s)
     case VOLUME: return core_volume();
     case VOL_SPLIT: return core_separate_volumes(-1);
     case VOL_EVEN: return core_even_volume(-1);
+    case VOL_STEP: return core_volume_step(-1);
     case ASSIST_LINK: case SOUNDS_LINK: case TIMER_LINK: case CALL_LINK: return core_kind_linked((int)(s - table - ASSIST_LINK) / 3, -1);
     case ASSIST_LEVEL: case SOUNDS_LEVEL: case TIMER_LEVEL: case CALL_LEVEL: return core_kind_volume((int)(s - table - ASSIST_LINK) / 3, -1);
     case ASSIST_OFFSET: case SOUNDS_OFFSET: case TIMER_OFFSET: case CALL_OFFSET: return core_kind_offset((int)(s - table - ASSIST_LINK) / 3);
@@ -549,6 +747,8 @@ int settings_get(const struct setting *s)
     case SCR_SLEEP: return screen_sleep_min(-1);
     case SCR_MOTION_KEEP: return screen_motion_keep(-1);
     case SCR_MOTION_WAKE: return screen_motion_wake(-1);
+    case LOG_WORDS: return log_words_v;
+    case LOG_REQ: case LOG_ARB: case LOG_MUS: case LOG_BT: case LOG_NET: case LOG_PLUG: case LOG_LIGHT: return log_detail[s - table - LOG_REQ];
     default: return 0;
     }
 }
@@ -559,7 +759,9 @@ static void put(enum id i, int v)
     switch (i) {
     case WAKE_ENGINE: core_wake_engine(v); break;
     case SPEECH_LANG: speech_lang = v; screen_language_changed(); break;
+    case DATE_LANG: date_lang = v; screen_language_changed(); break;
     case WAKE_ADAPT: wake_adapt = v; break;
+    case WAKE_CLIPS: wakeclip_enable(v); break;
     case MIC_LEVEL: mic_level = v; core_mic_level(v); break;
     case DENOISE: core_mic_denoise(v); break;
     case WAKE_SOUND: core_wake_sound(v); break;
@@ -573,14 +775,24 @@ static void put(enum id i, int v)
     case TIMER_STOP_ANY: core_timer_stop_any(v); break;
     case TIMER_STOP_OTHERS: ringstop_from_others(v); break;
     case STOP_ENDS: core_stop_ends_listening(v); break;
+    case STOP_CHECK: core_stop_check(v); break;
     case ANSWER_VOICE: core_answer_by_voice(v); break;
     case MULTI_PRESS: buttons_multi_press(v); break;
+    case BUTTON_RESET: buttons_hold_reset(v); break;
     case WAKE_IN_REQ: core_wake_in_request(v); break;
     case END_REQ: core_end_of_request(v); break;
     case BT_ANNOUNCE: core_bt_announce(v); break;
     case BT_LANG: bt_lang = v; break;
     case LED_AUTO: core_led_auto(v); break;
+    case OFFLINE_RING: core_offline_ring(v); break;
     case LED_LEVEL: core_led_brightness(v); break;              /* a level of its own: auto off, or it moves */
+    case CLOCK_ON: display_on(v); break;
+    case CLOCK_LEVEL: display_level(v); break;
+    case CLOCK_MODE: display_mode(v); break;
+    case CLOCK_TIMERS: display_timers(v); break;
+    case CLOCK_AUTO: display_auto(v); break;
+    case CLOCK_LEAST: display_least(v); break;
+    case CLOCK_12H: display_12h(v); break;
     case RING_ROT: ring_rotation(v); break;
     case SOUND: core_sound(v); break;
     case WIFI_MOTION: if (!loading && v && !wifimotion_enable(-1)) { wifimotion_enable(v); wifimotion_switched_on(); } else wifimotion_enable(v); break;
@@ -602,7 +814,7 @@ static void put(enum id i, int v)
     case ARB_OFFSET: arb_offset(v); break;
     case WIFI_ROAM: wifi_roam = v; break;
     case KIOSK_NET: kiosk_net = v; break;
-    case KIOSK_MIC: kiosk_mic = v; break;
+    case KIOSK_MIC: atomic_store(&kiosk_mic, v); break;
     case KIOSK_CAM: kiosk_cam = v; break;
     case KIOSK_DLNA: kiosk_dlna = v; break;
     case RADIO: radio_mode(v); break;
@@ -616,6 +828,7 @@ static void put(enum id i, int v)
     case EQ_BASS: case EQ_MID: case EQ_TREBLE: core_set_eq(i - EQ_BASS, v); break;     /* the mixer keeps it */
     case BT_PROXY: bt_proxy = v; break;                    /* the links close (feature): proto_esphome.c ends scan and links */
     case BT_AUDIO: bt_audio = v; if (!v) a2dp_pair(0); break;                        /* paired phones still connect */
+    case BT_RECONNECT: a2dp_reconnect(v); break;
     case BT_NOTE_NAME: atomic_store(&bt_note_name, v); a2dp_name_changed(); break;
     case BT_SPEAKER:                                            /* back on the Echo, and the link goes */
         bt_speaker = v; a2dp_out_stay(bt_stay && v); if (!v && a2dp_out_enabled()) a2dp_out_enable(0); break;
@@ -642,6 +855,7 @@ static void put(enum id i, int v)
     case VOLUME: core_set_volume(v); break;
     case VOL_SPLIT: core_separate_volumes(v); break;
     case VOL_EVEN: core_even_volume(v); break;
+    case VOL_STEP: core_volume_step(v); break;
     case ASSIST_LINK: case SOUNDS_LINK: case TIMER_LINK: case CALL_LINK: core_kind_linked((i - ASSIST_LINK) / 3, v); break;
     case ASSIST_LEVEL: case SOUNDS_LEVEL: case TIMER_LEVEL: case CALL_LEVEL: core_kind_volume((i - ASSIST_LINK) / 3, v); break;
     case ASSIST_OFFSET: case SOUNDS_OFFSET: case TIMER_OFFSET: case CALL_OFFSET: core_set_kind_offset((i - ASSIST_LINK) / 3, v); break;
@@ -658,6 +872,16 @@ static void put(enum id i, int v)
     case SCR_SLEEP: screen_sleep_min(v); break;
     case SCR_MOTION_KEEP: screen_motion_keep(v); break;
     case SCR_MOTION_WAKE: screen_motion_wake(v); break;
+    case LOG_WORDS: log_words_v = v; log_words_set(v); break;
+    case LOG_REQ: case LOG_ARB: case LOG_MUS: case LOG_BT: case LOG_NET: case LOG_PLUG: case LOG_LIGHT:
+        /* switched on (not read from the file): the 24 h begin again for all of them */
+        if (v && !log_detail[i - LOG_REQ] && !loading) log_arm();
+        log_detail[i - LOG_REQ] = v; log_topic_set((enum log_topic)(i - LOG_REQ), v);
+        if (!v && !loading) {                           /* the last one off: its deadline gone too (never a stale one for the next) */
+            int any = 0; for (int k = 0; k < LOG_TOPICS; k++) any |= log_detail[k];
+            if (!any) { char p[300]; path(p, sizeof p, "log_until"); unlink(p); until.read = 0; until.boot[0] = 0; }
+        }
+        break;
     default: break;
     }
 }
@@ -708,18 +932,21 @@ static size_t format(const struct setting *s, char *out, size_t cap)
  * wake_engine=plugin:<id> in one request ends as one that took them one by one in that order.  An export lists the two
  * plugin switches first as well (settings_text), so the file reads in the order it is applied */
 static int switches(int i) { return i == VOL_SPLIT || i == ASSIST_LINK || i == SOUNDS_LINK || i == TIMER_LINK || i == CALL_LINK || i == COMMUNITY; }
-#define RANKS 3
-static int rank(int i) { return i == PLUGINS ? 0 : switches(i) ? 1 : 2; }
+/* The clock display's auto last: its level switches auto off, so "auto on" beside a level must come after it */
+#define RANKS 4
+static int rank(int i) { return i == PLUGINS ? 0 : switches(i) ? 1 : i == CLOCK_AUTO ? 3 : 2; }
 
 /* What state/config holds: the settings no other module keeps */
 static int ours(enum id i) { return i != ARB && i != SS_UNPAIRED && i != EQ_BASS && i != EQ_MID && i != EQ_TREBLE && i != BT_OUT_DELAY && i != VOLUME; }
 
 static int peek_in(const char *rel, const char *name, const struct setting *s, char *out, size_t cap);
-void settings_save(void)
+void settings_save(void) { settings_write(); }
+/* 0 written, -1 not (said) */
+static int settings_write(void)
 {
     char p[300], v[48]; struct statefile s;
     path(p, sizeof p, "config");
-    if (statefile_open(&s, p, 0666)) { fprintf(stderr, "settings: cannot write %s.tmp\n", p); return; }
+    if (statefile_open(&s, p, 0666)) { fprintf(stderr, "settings: cannot write %s.tmp\n", p); return -1; }
     fprintf(s.f, "# hassmic settings: name=value; the web page and Home Assistant write it\n");
     for (int i = 0; i < NSET; i++) if (ours(i)) {
         /* Keep the requested colour even while the service is down, and never save a video's temporary override. */
@@ -731,10 +958,17 @@ void settings_save(void)
             char own[64];
             if (!peek_in("config", table[i].name, NULL, own, sizeof own)) fprintf(s.f, "%s=%s\n", table[i].name, own);
             continue;
+        } else if (i >= CLOCK_ON && i <= CLOCK_12H && board.display_chips && !display_present()) {
+            /* The clock's display is the model's but not hassmic's in this run (root could not give its files): what the
+             * file says stays, or one start like that and any setting saved in it would switch the display back on */
+            char own[64];
+            if (!peek_in("config", table[i].name, NULL, own, sizeof own)) fprintf(s.f, "%s=%s\n", table[i].name, own);
+            continue;
         } else { if (!present(i)) continue; format(&table[i], v, sizeof v); }
         fprintf(s.f, "%s=%s\n", table[i].name, v);
     }
-    if (statefile_commit(&s)) fprintf(stderr, "settings: cannot write %s\n", p);
+    if (statefile_commit(&s)) { fprintf(stderr, "settings: cannot write %s\n", p); return -1; }
+    return 0;
 }
 
 /* The file before names (one line of numbers): 5 fields (before Bluetooth announcements), 6 (before do not disturb), 7
@@ -899,8 +1133,10 @@ int settings_peek_raw(const char *name, char *out, size_t cap)
     return !peek_in("preset", name, NULL, out, cap) ? 0 : r;
 }
 
+int settings_kiosk_mic(void) { return atomic_load(&kiosk_mic); }
 int settings_mic_level(void) { return mic_level; }
 const char *settings_speech_language(void) { int l = speech_lang; return l > 0 && l < SPEECH_LANGS ? speech_langs[l] : ""; }
+const char *settings_date_language(void) { int l = date_lang; return l > 0 && l < DATE_LANGS ? date_langs[l] : ""; }
 int settings_bt_proxy(void) { return bt_proxy; }
 int settings_on(const char *name) { const struct setting *s = settings_find(name); return s && s->type == S_BOOL && settings_get(s); }
 const struct bt_lang *settings_bt_lang(void) { return &bt_langs[bt_lang]; }
@@ -940,21 +1176,22 @@ int settings_set(const char *name, const char *value, char *err, size_t errsz)
 size_t settings_text(char *out, size_t cap, int export_only)
 {
     size_t n = 0; char v[48];
-    index_table();
+    struct index x; index_get(&x);
     /* an export: the two plugin switches first, in the order settings_apply_text applies them (rank), then the table's
      * (the wake word engine its first row) */
-    for (int pass = 0; pass < (export_only ? 2 : 1); pass++) for (int i = 0; i < nids && n < cap; i++) {
-        const struct setting *s = &table[ids[i]];
-        if (export_only && (ids[i] == PLUGINS || ids[i] == COMMUNITY) != !pass) continue;
+    for (int pass = 0; pass < (export_only ? 2 : 1); pass++) for (int i = 0; i < x.n && n < cap; i++) {
+        const struct setting *s = &table[x.ids[i]];
+        if (export_only && (x.ids[i] == PLUGINS || x.ids[i] == COMMUNITY) != !pass) continue;
         if (export_only && !s->export_) continue;
         /* a level fixes it (auto off): with auto on, the level is only what the room made it */
-        if (export_only && ids[i] == LED_LEVEL && present(LED_AUTO) && core_led_auto(-1)) continue;
-        if (export_only && ids[i] == SCR_COLOUR) snprintf(v, sizeof v, "%s", adaptive_colour ? "on" : "off");
+        if (export_only && x.ids[i] == LED_LEVEL && present(LED_AUTO) && core_led_auto(-1)) continue;
+        if (export_only && x.ids[i] == CLOCK_LEVEL && display_auto(-1)) continue;       /* setting it would end the auto there */
+        if (export_only && x.ids[i] == SCR_COLOUR) snprintf(v, sizeof v, "%s", adaptive_colour ? "on" : "off");
         else format(s, v, sizeof v);
         n += (size_t)snprintf(out + n, cap - n, "%s=%s\n", s->name, v);
         /* the switch's server right after it: not a row of the table (a name, not a value of a kind), exported with it
          * (sntp.c; empty: the default) */
-        if (ids[i] == NTP_ON && n < cap) { char sv[260]; sntp_server_get(sv, sizeof sv); n += (size_t)snprintf(out + n, cap - n, SNTP_SERVER_KEY "=%s\n", sv); }
+        if (x.ids[i] == NTP_ON && n < cap) { char sv[260]; sntp_server_get(sv, sizeof sv); n += (size_t)snprintf(out + n, cap - n, SNTP_SERVER_KEY "=%s\n", sv); }
     }
     return n < cap ? n : cap;
 }
@@ -1031,4 +1268,14 @@ int settings_apply_text(const char *text, char *err, size_t errsz)
      * changed rows) has no export's first line, and a newer export lists the four */
     if (export_from_before_switches(text)) { int n = wake_sound_was_all(); if (n) { applied += n; settings_save(); } }
     return applied;
+}
+
+/* before the first lines of a start (main()): the switches as state/config has them, which settings_load sets again
+ * later; until then every detail line was dropped and every private line cut, the start's own included */
+void settings_log_early(void)
+{
+    char v[8]; int x;           /* as settings_load reads them: "1" and "true" are on too */
+    log_words_set(!settings_peek(table[LOG_WORDS].name, v, sizeof v) && !parse(&table[LOG_WORDS], v, &x) && x);
+    for (int i = 0; i < LOG_TOPICS; i++)
+        log_topic_set((enum log_topic)i, !settings_peek(table[LOG_REQ + i].name, v, sizeof v) && !parse(&table[LOG_REQ + i], v, &x) && x);
 }

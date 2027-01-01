@@ -24,10 +24,6 @@ exec < /dev/null
 . scripts/lib/device.sh
 . scripts/lib/setup.sh
 . scripts/lib/build.sh
-# make splits paths at spaces (seen: a copy unpacked as "echo-dot-assist-checkers (1)", the build then wanted
-# "(1)/firmware/..."); pwd -P, as make's CURDIR: a link without spaces to such a folder does not help
-case $(pwd -P) in *[[:space:]]*) die "this folder's path has a space in it, which the build cannot handle: $(pwd -P)
-  move it (with firmware/, secrets/ and build/: the progress is kept) to a path without spaces and run it from there";; esac
 
 DRY= RESTART= PRESET= FROM= ROOTED_NOTE= SCRATCH=
 while [ $# -gt 0 ]; do
@@ -117,16 +113,50 @@ device_load
 
 mkdir -p $OUT
 STATE=$PWD/$OUT/setup.done LOG=$PWD/$OUT/setup.log
-[ -n "$RESTART" ] && [ -z "$DRY" ] && rm -f $STATE $OUT/setup.env $OUT/setup.build
-touch $STATE
-# asked in the tools step; a rerun past it goes on as decided then
-[ -f $OUT/setup.build ] && build_mode_set "$(cat $OUT/setup.build)"
-[ -n "$WINDOWS" ] && build_mode_set prebuilt          # nothing else there (build_mode)
-[ -n "$DRY" ] && STATE=/dev/null LOG=/dev/null        # a dry run walks every step, and leaves the progress alone
 mapfile -t STEP_LIST < <(printf '%s\n' "$STEPS" | grep .)
 n=${#STEP_LIST[@]}
-DONE_IDS=$(tr '\n' ' ' < $STATE)
-done_ids() { DONE_IDS="$DONE_IDS $1"; [ -n "$DRY" ] || echo "$1" >> $STATE; }
+# --- a run after the last step (every model's is install): most likely for the next Echo.  It showed the last
+# screen again, the one set up before, and --restart was found in the README only (issue #368).  Asked only on a
+# terminal: without one the menu would pick its first item, and the progress is not forgotten unasked.  "No" first:
+# an Enter out of habit must not forget the last screen's name, address and Music Assistant token (setup.env).
+PREV_NAME= PREV_IP=
+[ -f $OUT/setup.env ] && PREV_NAME=$(. $OUT/setup.env; echo "$SAT_NAME") PREV_IP=$(. $OUT/setup.env; echo "$SAT_IP")
+if [ -z "$RESTART$DRY$FROM" ] && [ -n "$TTY" ] && grep -qx "${STEP_LIST[n-1]%%|*}" "$STATE" 2>/dev/null; then
+    DONE_IDS=$(tr '\n' ' ' < "$STATE")
+    header $((n + 1)) $n "${STEP_LIST[@]}"
+    prev="an $MODEL_NAME"; [ -n "$PREV_NAME" ] && prev="\"$PREV_NAME\""
+    ok "This PC has set up $prev${PREV_IP:+ at $PREV_IP} already: every step is done."
+    printf '\n  Setting up another one?\n\n'
+    MENU_SEL=1 menu a "Yes: start over for the next $MODEL_NAME" "No: show the last screen again"
+    if [ "$a" = 0 ]; then
+        RESTART=1
+        info "Downloads, the build and the Wi-Fi details are kept; the steps run again for the new Echo."
+        info "Next time, scripts/setup.sh $DEVICE --restart goes straight to this."
+        sleep 3
+    fi
+fi
+# --- starting over with the Echo set up still on USB: the rooted shortcut would offer it as the next one, and "Start
+# from scratch" wipe it.  Known by the name its hassmic logs, the one setup.env kept (install_satellite).
+same_echo() {
+    [ -n "$PREV_NAME" ] && adb_is device 2>/dev/null &&
+        [ "$(ashell "grep -o 'name: .* (node' /data/local/hassmic/boot.log" 2>/dev/null | tail -1 |
+             sed 's/^name: //; s/ (node$//')" = "$PREV_NAME" ]
+}
+if [ -n "$RESTART" ] && [ -z "$DRY" ]; then
+    while same_echo; do
+        warn "The Echo on USB is \"$PREV_NAME\", the one set up already."
+        todo "Unplug it from this PC" "The steps say when to plug in the next one."
+    done
+fi
+[ -n "$RESTART" ] && [ -z "$DRY" ] && rm -f "$STATE" $OUT/setup.env $OUT/setup.build
+touch "$STATE"
+# asked in the tools step; a rerun past it goes on as decided then.  On Windows there is only the release's (build_mode),
+# whatever a run on Linux left in the same folder
+if [ -n "$WINDOWS" ]; then build_mode_set prebuilt
+elif [ -f $OUT/setup.build ]; then build_mode_set "$(cat $OUT/setup.build)"; fi
+[ -n "$DRY" ] && STATE=/dev/null LOG=/dev/null        # a dry run walks every step, and leaves the progress alone
+DONE_IDS=$(tr '\n' ' ' < "$STATE")
+done_ids() { DONE_IDS="$DONE_IDS $1"; [ -n "$DRY" ] || echo "$1" >> "$STATE"; }
 mark_done() { local id; for id; do [[ " $DONE_IDS " == *" $id "* ]] || done_ids $id; done; }
 
 if [ -n "$FROM" ]; then
@@ -138,7 +168,7 @@ fi
 
 # --- Windows: an unlocked Echo on USB, or nothing to do here (scripts/lib/setup.sh, unlock_elsewhere), unless the
 # model's unlock runs there
-if [ -n "$WINDOWS" ] && [ -z "$UNLOCK_WINDOWS" ] && [ ! -s $STATE ] && [ -z "$DRY" ] && ! adb_is device 2>/dev/null && ! adb_is recovery 2>/dev/null; then
+if [ -n "$WINDOWS" ] && [ -z "$UNLOCK_WINDOWS" ] && [ ! -s "$STATE" ] && [ -z "$DRY" ] && ! adb_is device 2>/dev/null && ! adb_is recovery 2>/dev/null; then
     header 1 $n "${STEP_LIST[@]}"
     unlock_elsewhere; exit 1
 fi
@@ -147,7 +177,7 @@ fi
 # and the firmware step wipe it, so offer to go straight on.  Only with a firmware hassmic may go onto (firmware_ok: the
 # pinned one, or the same stock libraries where nothing build-bound is flashed); anything else needs the firmware step
 # anyway, or, where there is none (athena), the person's answer before the install (firmware_accept).
-if [ ! -s $STATE ] && [ -z "$DRY" ] && [ -n "$ROOTED_SKIP" ] && adb_is device 2>/dev/null && [ "$(ashell id -u)" = 0 ]; then
+if [ ! -s "$STATE" ] && [ -z "$DRY" ] && [ -n "$ROOTED_SKIP" ] && adb_is device 2>/dev/null && [ "$(ashell id -u)" = 0 ]; then
     fwid=$(ashell getprop ro.build.display.id)
     # athena's setup has no firmware step: its zip patches the system in place, and nothing there wipes
     if declare -F step_flash step_system | grep -q .; then
@@ -169,7 +199,7 @@ if [ ! -s $STATE ] && [ -z "$DRY" ] && [ -n "$ROOTED_SKIP" ] && adb_is device 2>
 fi
 
 # --- once, before anything touches the Echo
-if [ ! -s $STATE ] && [ -z "$DRY" ]; then
+if [ ! -s "$STATE" ] && [ -z "$DRY" ]; then
     header 1 $n "${STEP_LIST[@]}"
     say "Turns this $MODEL_NAME into a Home Assistant voice satellite."
     say "About an hour; it stops whenever you have to do something."
@@ -189,6 +219,9 @@ fi
 for ((i = 1; i <= n; i++)); do
     id=${STEP_LIST[i-1]%%|*}
     [[ " $DONE_IDS " == *" $id "* ]] && continue
+    # the tools step passed over (--from, "s"): no build chosen, which the steps take for one here.  Said before the NDK
+    # is downloaded or the Echo unlocked, not at the build step
+    case $id in tools|network|install) ;; *) [ "$BUILD_MODE" = prebuilt ] || build_path_ok;; esac
     header $i $n "${STEP_LIST[@]}"
     [ -n "$DRY" ] && info "dry run: nothing is run"
     while :; do

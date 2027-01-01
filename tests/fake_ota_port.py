@@ -16,6 +16,7 @@ push get through (a connection whose place was taken counted as one for the ten 
 A bundle that arrived whole and whose signature is being checked (made slow: HASSMIC_OTA_CHECK_DELAY) keeps its place
 against a newcomer and is installed."""
 import os, re, signal, socket, subprocess, sys, tempfile, threading, time
+os.environ.setdefault("HASSMIC_LOG_TOPICS", "all")     # every topic of the log and its words: tests read the detail (logread.h)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PORT, OTA = 16973, 16974

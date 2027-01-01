@@ -70,6 +70,13 @@ struct board {
      * ring_led_color then has a %s for the name before its %d, the first whose LED 0 is there is the one, and the
      * brightness file's tables are that driver's (ringlive.c).  NULL: ring_led_color names one */
     const char *const *ring_led_chips;
+    /* The clock display (the Dot 5 with clock's LED matrix, display.h): the LED drivers the model is built with, in the
+     * order stock's HAL tries them; the first whose <led>:frame_0..2 are there is the one.  led: the LED class's name;
+     * table: the driver's name in led_display_config.json; global: the file beside frame and brightness that stock's
+     * HAL writes with them, under <led>:frame_N, NULL none.  Root's main.sh display_frame() gives the daemon the files
+     * (device.conf DISPLAY_LEDS names the same).  Ends with {0}; NULL: no display, display_none.c links (no settings, no
+     * entities) */
+    const struct display_chip { const char *led, *table, *global; } *display_chips;
     /* The speaker's volume curve: dB under volume 100 at volumes 0..100, each `at` above the last (tests/unit/volcurve_test.c
      * checks it: the same one twice divides by 0), {-1} after the last (volcurve.c: separate volumes turn each kind down
      * by it, even volume steps put the mixer on its points).  Required, never NULL: every model has its own, measured on
@@ -81,6 +88,18 @@ struct board {
      * yet, 350 ms, what the Echo Show 8 needed for its 120 ms wake blip (2026-10-14); -1: measured, nothing lost, and
      * the HAL's cold open short enough for earsup.c without it (open + 85 ms under D_MAX, 400 ms; logcat) */
     int cold_lead_ms;
+    /* audio_android.c and slplay: the OpenSL ES players asked for SL_ANDROID_PERFORMANCE_NONE, AudioFlinger's normal
+     * mixer, in place of OpenSL ES's default, a fast track.  Only where the fast track was measured to fail: Android 9
+     * (athena) waits ~633 ms in every player's start for a priority boost SELinux refuses (docs/re-athena.md), and an
+     * update never changes the policy.  The path moves the timing (issue #396: AudioTrack's timestamp read 96 ms more
+     * behind the slots on the Show 5, its music that much early), so music_latency_ms is measured on this model's own
+     * path, and a change of it needs the latency station again.  0: the fast track */
+    int sl_perf_none;
+    /* audio_android.c: AudioTrack's timestamp trusted on this model (tsguard.h, issue #408): judged and its doubts
+     * logged, never refused, so the music is timed by it as before the guard.  1 where it is known to be good or
+     * where the timing was measured with it (the latency station); 0: a timestamp that goes wrong is refused for the
+     * rest of the stream (unverified models: crown, cupcake, a new one) */
+    int music_ts_trusted;
     /* sendspin.c (and plugin.c's music position): the music output's latency, from what the backend counts as queued
      * to the sound at the grille, measured with the latency station (docs/sendspin-latency.md).  On the mixer models it
      * is counted from the mixer's own count (MixerGetNumBytes), which the queue's model is steered onto on every model

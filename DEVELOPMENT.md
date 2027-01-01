@@ -29,9 +29,9 @@ rules. `DEVICE` picks one (default `donut`). The adb scripts check it against th
 | Path | What |
 |---|---|
 | `devices/` | one directory per Echo model (`donut`, `biscuit`, `radar`): `device.mk`, `board.c`, `device.conf`, `hassmic.rc`, `sepolicy.rules`, `setup.sh`, install instructions |
-| `src/hassmic/` | the daemon: core (capture, wake word, playback, LEDs, buttons), `sound_pryon.c` (optional sound detection, `docs/re-aed.md`), `whisper_pryon.c` (whisper detection with Amazon's model, `docs/re-whisper.md`), `proto_esphome.c`, `proto_wyoming.c`, `arb.c` (wake word arbitration between Echos), `dropin.c` (Drop In: calls between Echos of the arbitration network), `call.c` (a call's audio: gate, echo suppressor, jitter buffer, playout, and the call microphone: Amazon's call path, the mixer's micHfp on the Dots and the Echo 2, a VOICE_COMMUNICATION recorder beside a HOTWORD one on the Android models, `audio_android.c`, `docs/re-checkers.md` "Calls"), `duck.c` (music ducked on the other Echos that heard the wake word), `settings.c` (settings by name, `state/config`), `web.c` (the settings page; its files in `web/`), `artifacts.c` (models copied between Echos by the page), `davs.c` (models downloaded from Amazon by the page, with `dha.c` for the device attestation its login needs, `docs/re-davs-login.md`), `earsup.c` (experimental: our own wake sound taken back out of the mic audio sent to the pipeline), `micdenoise.c` (RNNoise on the mic audio sent to the pipeline), `micgain.c` (gain of the mic audio sent to the pipeline), `wakealign.c` (where the wake word ends: its phones aligned with a cut-down Montreal Forced Aligner model, `tools/wakealign/`), `wordtail.c` (the same by the level, without a model), `micend.c` (experimental: the end of a request heard on the Echo, by the talker's level and Amazon's VAD), `afemeta.c` (the front end's record in the micAsr samples' lowest bits, `docs/re-vad.md`), `sendspin.c` (kept in sync by a rate of its own: `resample.c`), `mass.c` (Music Assistant's own API for the screen's music pages, `json.c` reads it), `a2dp.c` (Bluetooth speaker both ways), `hfp.c` (phone calls over Bluetooth: the Echo as hands-free unit, its audio by `scoaudio.c` and, on the Echo Dot 2, `cvsd.c` or wideband `msbc.c` on `sbc.c`; `docs/re-hfp.md`), `btout.c` (playing on a Bluetooth speaker: the mixer's A2DP route, `docs/re-a2dp-source.md`), `ble.c`, push updates (`ota.c`), online updates (`update.c`), `http.c` (the one HTTP/1.1 client for everything HTTPS: updates, the plugin index, media, Amazon's downloads, Music Assistant's images) on `tls.c` (TLS 1.2 and 1.3 on mbedTLS; issue #236), `adbwifi.c` (the debug access switch), `improv.c` (setup from a phone: Improv Wi-Fi over `ble.c`'s peripheral role), `netaddr.c` (a new IP address: links over the old one closed, mDNS announced again until Home Assistant is back), `wifimotion.c` (experimental motion sensor from the Wi-Fi driver's receive level), `wake.c` (picks the wake word engine by the model: `wake_pryon.c`, or `wake_mww.c` = microWakeWord with `mww_features.c` (its audio front end), `mww_model.c` (its int8 .tflite models) and `mww_store.c` (its models in `state/mww`, managed by the page)) |
+| `src/hassmic/` | the daemon: core (capture, wake word, playback, LEDs, buttons), `sound_pryon.c` (optional sound detection, `docs/re-aed.md`), `whisper_pryon.c` (whisper detection with Amazon's model, `docs/re-whisper.md`), `proto_esphome.c`, `proto_wyoming.c`, `arb.c` (wake word arbitration between Echos), `dropin.c` (Drop In: calls between Echos of the arbitration network), `call.c` (a call's audio: gate, echo suppressor, jitter buffer, playout, and the call microphone: Amazon's call path, the mixer's micHfp on the Dots and the Echo 2, a VOICE_COMMUNICATION recorder beside a HOTWORD one on the Android models, `audio_android.c`, `docs/re-checkers.md` "Calls"), `duck.c` (music ducked on the other Echos that heard the wake word), `settings.c` (settings by name, `state/config`), `web.c` (the settings page; its files in `web/`), `artifacts.c` (models copied between Echos by the page), `davs.c` (models downloaded from Amazon by the page, with `dha.c` for the device attestation its login needs, `docs/re-davs-login.md`), `earsup.c` (experimental: our own wake sound taken back out of the mic audio sent to the pipeline), `micdenoise.c` (RNNoise on the mic audio sent to the pipeline), `micgain.c` (gain of the mic audio sent to the pipeline), `wakealign.c` (where the wake word ends: its phones aligned with a cut-down Montreal Forced Aligner model, `tools/wakealign/`), `wordtail.c` (the same by the level, without a model), `micend.c` (experimental: the end of a request heard on the Echo, by the talker's level and Amazon's VAD), `afemeta.c` (the front end's record in the micAsr samples' lowest bits, `docs/re-vad.md`), `sendspin.c` (kept in sync by a rate of its own: `resample.c`), `display.c` (the clock display of the Echo Dot 5 with clock), `mass.c` (Music Assistant's own API for the screen's music pages, `json.c` reads it), `a2dp.c` (Bluetooth speaker both ways), `hfp.c` (phone calls over Bluetooth: the Echo as hands-free unit, its audio by `scoaudio.c` and, on the Echo Dot 2, `cvsd.c` or wideband `msbc.c` on `sbc.c`; `docs/re-hfp.md`), `btout.c` (playing on a Bluetooth speaker: the mixer's A2DP route, `docs/re-a2dp-source.md`), `ble.c`, push updates (`ota.c`), online updates (`update.c`), `http.c` (the one HTTP/1.1 client for everything HTTPS: updates, the plugin index, media, Amazon's downloads, Music Assistant's images) on `tls.c` (TLS 1.2 and 1.3 on mbedTLS; issue #236), `adbwifi.c` (the debug access switch), `improv.c` (setup from a phone: Improv Wi-Fi over `ble.c`'s peripheral role), `netaddr.c` (a new IP address: links over the old one closed, mDNS announced again until Home Assistant is back), `wifimotion.c` (experimental motion sensor from the Wi-Fi driver's receive level), `wake.c` (picks the wake word engine by the model: `wake_pryon.c`, or `wake_mww.c` = microWakeWord with `mww_features.c` (its audio front end), `mww_model.c` (its int8 .tflite models) and `mww_store.c` (its models in `state/mww`, managed by the page)) |
 | `src/ui/` | the Echo Show's screen UI, a process of its own (hassmic's `screen.c` starts it; `ui.h` lists the parts): `scene.c` (display list diffed per frame into one dirty rectangle, caches, touches, scrolling), `widgets.c` (icons, buttons, sliders, keyboard), `face.c`, `drawer.c` (pulled from the top edge: home, music, DND, apps), `music.c` (Music Assistant: playing, queue, library, search, speakers), `words.c` (what was said, the reply and the timers on a see-through layer of their own), `gfx.c` (anti-aliased drawing into the gralloc buffer), `android.c` (libhmui.so: JNI for the layers, text, images, apps, the screenshot; loaded by `scripts/device/screen.dex`, `tools/mkscreen.py`), `touch.c` (the touchscreen's evdev node, protocol B; `tests/unit/touch_test.c`); `tools/uishot.c` draws every view on the PC |
-| `src/kmod/` | kernel modules for Wi-Fi motion, hooking the Wi-Fi driver's receive path: `hassmic_rcpi.c` (biscuit, radar), `hassmic_rcpi4m.c` (donut; checkers, crown, cronos, athena, cannoli as 32-bit ARM; cupcake); built by `make` when the model's kernel sources and compiler are in `toolchain/`, see below |
+| `src/kmod/` | kernel modules for Wi-Fi motion, hooking the Wi-Fi driver's receive path: `hassmic_rcpi.c` (biscuit, radar), `hassmic_rcpi4m.c` (donut; checkers, crown, cronos, athena, cannoli, cheesecake as 32-bit ARM; cupcake); built by `make` when the model's kernel sources and compiler are in `toolchain/`, see below |
 | `src/tools/` | `mixcap`, `mixplay`, `pryon_test`, `aed_test` (stock sound detector, `docs/re-aed.md`), `whisper_test` (whisper detector, `docs/re-whisper.md`), `latency`, `otatool`, `runas` (AIPC refuses uid 0, the image has no `su`), `curlspy`, `hciscan` (raw HCI on `/dev/stpbt`), `a2dpprobe` (stands in for the Bluetooth stack on the mixer's A2DP output) |
 | `src/include/` | C headers for the reversed `libmixerAPI.so` and `libpryon.so` |
 | `wakealign/` | the wake word aligners (`src/hassmic/wakealign.c`), cut out of the Montreal Forced Aligner's models: CC BY 4.0, credited in its README |
@@ -85,6 +85,8 @@ make unit                                         # C unit tests; microWakeWord 
 .venv/bin/python tests/fake_ha_esphome_buttons.py   # runs cancelled while HA thinks or streams; the "Button" event entity
 .venv/bin/python tests/fake_ha_esphome_address.py   # a new address: links closed, mDNS announced again (netaddr.c)
 .venv/bin/python tests/fake_zigbee.py             # zigbeed (src/zigbee/) on simulated RCPs (tests/zbair.py) with zigpy-deconz
+.venv/bin/python tests/fake_zigbee_choice.py      # which network zigbeed's router joins, after a failed try too
+.venv/bin/python tests/fake_zigbee_rejoin.py      # sleepy devices that rejoin without the network key, scripted frame by frame
 .venv/bin/python tests/fake_zigbee_z2m.py         # zigbeed with Zigbee2MQTT's library (npm ci --prefix tests/zigbee-js first)
 .venv/bin/python tests/fake_radio.py              # the Echo 4's Thread and Zigbee radio (radio.c): the real rcpbridge in
                                                  # front of a stand-in RCP (tests/fake_rcp.py), a stand-in of the border
@@ -103,6 +105,9 @@ make unit                                         # C unit tests; microWakeWord 
 .venv/bin/python tests/fake_web.py                # the settings page: login by the action button, signed requests, export/import;
                                                   # one wait for the button, nobody else's login in the time after each
                                                   # (one_wait: contested, run out, approved; adb; "off"), the count of asks
+.venv/bin/python tests/fake_instance.py           # a second hassmic beside the first, --version, main.sh's loop around it
+.venv/bin/python tests/fake_web_conns.py          # the page's connections: silent and dripping ones, a browser's opened ahead,
+                                                  # a slow phone, a slow upload
 .venv/bin/python tests/fake_web_artifacts.py      # models copied from one Echo to another through the page, root's installer
 .venv/bin/python tests/fake_web_wifi.py           # Wi-Fi switch: the sealed password, its PSK, root's wifi.sh against a fake wpa_cli;
                                                    # the fixed address (both worlds, netwatch's keep, the way back)
@@ -158,6 +163,8 @@ tests/ota_push_test.sh                            # signed push-update path end 
                                                   # that burst and stall, what both otatools print when refused; a signed bundle
                                                   # under idle connections from two addresses, a bundle's first two seconds
 tests/otatool_test.sh                             # the PC's otatool (Python) against the Echo's (C)
+.venv/bin/python tests/fake_clock_step.py         # the clock put back and forward while hassmic runs (tests/clockstep.c): the live ring,
+                                                 # the Show's band, a request, Music Assistant's next try go on as if nothing was
 .venv/bin/python tests/fake_ha_update.py          # online updates: Home Assistant, GitHub and root's installer in one
 .venv/bin/python tests/fake_ha_wakesound.py       # wake sound removal off and on, against the PC's stand-in echo
 .venv/bin/python tests/fake_ha_volumes.py         # separate volumes: four of their own or following the music, media, keys,
@@ -174,6 +181,8 @@ tests/otatool_test.sh                             # the PC's otatool (Python) ag
                                                  # stand-in, the Echo's own first, ledcontroller started again
 .venv/bin/python tests/fake_improv.py             # setup from a phone (Improv over BLE) on a fake Bluetooth controller,
                                                  # Wi-Fi through root's wifi.sh, adoption, factory reset
+.venv/bin/python tests/fake_ha_offline_ring.py    # the ring while Home Assistant is away: the wait, other patterns first, mute, do not disturb
+.venv/bin/python tests/fake_ha_clock.py           # the clock display (the Echo Dot 5 with clock) against build/hassmic-host-clock
 .venv/bin/python tests/fake_ha_bt_proxy.py        # the Bluetooth proxy switched off and on (issue #152) on that controller
 ```
 
@@ -201,7 +210,7 @@ The compilers are the ones Amazon built those kernels with (their version string
 the repository: biscuit's and radar's `devices/<codename>/kconfig` is their kernel's own (IKCONFIG, read out of the
 firmware's `boot.img` with `scripts/extract-ikconfig`; device.mk `KCONFIG`); donut's kernel carries none, so its
 `devices/donut/kconfig` is a fragment on top of the arm64 defconfig (`KFRAG`), with what donut's own modules show
-(vermagic, no modversions, no signature).  Where the kernel has `CONFIG_MODVERSIONS` (athena, cannoli),
+(vermagic, no modversions, no signature).  Where the kernel has `CONFIG_MODVERSIONS` (athena, cannoli, cheesecake),
 `devices/<codename>/Module.symvers` has its CRCs of what the module imports: `tools/kcrc.py --check <stock .ko>...
 boot.img <symbol>...` reads them out of the boot image, checked against the CRCs the stock modules carry.  Cannoli's
 kernel is Android's common kernel: its `struct module` has `init` 36 bytes further on than kernel.org's, which
@@ -212,7 +221,8 @@ Trial runs on the device: `scripts/deploy.sh`, then `adb shell sh /data/local/ha
 the satellite then runs `/data/local/hassmic/hassmic` in place of the installed copy, until the next update's install
 removes it, a start finds another update installed than the one it was pushed over (`hassmic.over` beside it), or it
 exits 5 times within 20 s each (moved to `hassmic.failed`; `main.sh` "trial", issue #251); `adb shell rm /data/local/hassmic/hassmic` goes back
-by hand.
+by hand.  Only one satellite runs at a time (`instance.c`, a lock on `state/running`): `stop hassmic` before `run.sh`, or it
+ends with 75 and names the one that runs.  `hassmic --version` prints the version.
 
 **The release build instead** (`scripts/lib/build.sh`): the scripts that need the Echo's binaries (`deploy.sh`,
 `install-system.sh`, `ota-push.sh`, the guided setup) take the bundle CI published of the checked-out commit when
@@ -266,8 +276,9 @@ A beta is published only when it brings the Echos something: each bundle goes ou
 (`hassmic-<codename>.content-id`, from `scripts/content-id.sh`: the bundle as it would be with the version left out,
 hashed; builds repeat byte for byte, so a commit that changes only CI, tests or the docs gives the same IDs), and when every
 model's ID equals the newest release's, `main` publishes nothing. Its commits then show in the next beta's notes. A push
-to `release` always publishes. On the models gamer-firebreak roots (the Echo Dot 5 and 4) the ID is that of the gamer-firebreak layer
-(below), the bundle's files with the policy files: a rule or the mirror script changed publishes too.
+to `release` always publishes. On the models gamer-firebreak roots (the Echo Dot 5 and 4 and the Echo 4) the ID is that
+of the gamer-firebreak layer (below), the bundle's files with the policy files: a rule or the mirror script changed
+publishes too.
 
 The release job packs the bundles again from the build jobs' artifacts, signed with the release key, and stops unless each
 is byte for byte the bundle its build job packed and checked (`<codename>.bundle-sha256`; the signature is a file of its
@@ -283,9 +294,11 @@ Home Assistant cannot compare that form and so offers whatever is on the channel
 Each release has `hassmic-<codename>.bundle` and `.bundle.sig` per model; the Echo picks its own by the board's
 `codename`. CI builds with `RELEASE=1`: the daemon reports the bare version.
 
-The models gamer-firebreak roots (`device.conf` `LAYER=1`: the Echo Dot 5, `cannoli`, and the Echo Dot 4, `brownie`) have a
+The models gamer-firebreak roots (`device.conf` `LAYER=1`: the Echo Dot 5, `cannoli`, the one with clock, `cheesecake`, the Echo Dot 4, `brownie`, and the
+Echo 4, `laser`) have a
 third file, `hassmic-<codename>-overlay.zip`: the layer for gamer-firebreak (`scripts/overlay.py`, which takes the model from
-the bundle's `device.conf`; [the Dot 5's page](devices/cannoli/README.md)), the bundle's files with the update key and the
+the bundle's `device.conf` and the Fire OS build the layer names from its `FIRMWARE_FILE`, as gamer-firebreak asks;
+[the Dot 5's page](devices/cannoli/README.md)), the bundle's files with the update key and the
 model's SELinux chain, packed again by the release job and held to the build job's as the bundle is
 (`<codename>.overlay-sha256`). It is
 not signed: gamer-firebreak bakes what its manifest names into the image and runs its mirror script on the computer it runs
@@ -326,11 +339,21 @@ The release job's fetch prunes the tags (`--prune --prune-tags`), so a tag delet
 Echos that installed that release keep it; a plugin built against its SDK names a version no later build carries
 the same way, which is why it is the newer (or the beta) of the two that goes.
 
+**The Echo 4's radio programs in CI.** `otbr-agent` (twice), `ot-ctl` and `gprcp` are most of laser's build and rarely
+change, so its build job keeps the finished programs in the Actions cache, keyed on all they are made of: the two
+scripts, `src/gprcp/`, the NDK, zig (`ZIG_VERSION`, `ZIG_SHA256` in `build.yml`) and make's own commands for them. Any
+of these changed, or the cache gone (GitHub drops one unused for 7 days), they are built as before. Something new that
+goes into them must go into that key too (the step "Radio pins"). To build them anew all the same, delete the cache:
+`gh cache list --key radio-laser`, `gh cache delete <key>`.
+
 **The tests in CI.** One job, `prepare`, gets the packages the tests need (libopus, sbc-tools, mksh, netcat; their
 files under `ci-root/`, kept in the Actions cache per runner image, so apt runs only when GitHub's image is new),
 builds `make host-tests` against them and hands both on as one artifact (`tests-env`: `build/` and `ci-root/`, which
 the other jobs put on `PATH` and `LD_LIBRARY_PATH`); eight `test` jobs then run a shard each
-(`tests/run.py -j 2 --strict --shard K/8`), and two `unit` jobs half of `make unit` each (`--unit K/2`). Two tests at a
+(`tests/run.py -j 2 --strict --shard K/8`), and two `unit` jobs half of `make unit` each (`--unit K/2`; those that
+measure time, `UNIT_TIMED` in the Makefile, after the others, when nothing compiles beside them). `/tmp`, where the
+tests keep their files, is a tmpfs in all of them: hassmic syncs every state file, and the runner's disk is slow at
+that. uv comes through `.github/actions/uv`, which asks again when a download fails. Two tests at a
 time on a runner's four cores, and no reruns: a test that fails failed, there is no "flaky" in CI. Until 2026-12-08 all
 of them ran at once on one runner and a failure ran again alone; across 100 runs every one had some test fail under
 that load, and three races of hassmic's own hid among them as "flaky". The shards are packed by `DURATIONS` in
@@ -510,6 +533,12 @@ feature request; questions go to Discussions, security problems to a private rep
 hassmic version, model, how many Echos, protocol and Home Assistant's version; the code of conduct is
 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). Pull requests get `.github/pull_request_template.md`.
 
+Only the forms: an issue opened by the API or `gh issue create` skips them (`blank_issues_enabled: false` only hides
+the blank issue in the web's chooser), so triage closes one whose body answers none of `FORM_KEYS` (one required field
+of each form; `make unit-triage` holds them to the forms; answered: the first line under the heading is not `_No response_`,
+which is how a form writes a field left empty) as not planned, with a link to the forms. Exempt: the maintainers' own issues, and those opened by someone
+other than their author (made from a discussion) or transferred from another repository (`changes.old_issue`).
+
 Labels (the table in `.github/triage.py`, created or updated by `GH_TOKEN=$(gh auth token) python3 .github/triage.py
 labels`): a type (`bug`, `enhancement`, `install`, `model support`, `question`), areas (`area: …`), models
 (`model: <codename>`), and whose turn it is, kept by `.github/workflows/triage.yml`:
@@ -580,8 +609,8 @@ design and measurements in `docs/` and `PLAN.md`: a wiki page links there.
   (`https://github.com/Gamer92000/echo-dot-assist/wiki/<Page>#<heading>`) whose page or heading is gone.
   `python3 tools/wiki.py build <dir>` writes the pages as the wiki gets them, to look at.
 - Screenshots of the settings page: `tools/wikishots/shots.mjs` (`make build/hassmic-host`, then `npm ci` in
-  `tools/wikishots/`; a Firefox or Chrome, `BROWSER`). It runs the PC build with a stand-in Home Assistant in a
-  headless browser and makes again every `docs/wiki/img/settings/*.png` a page names, light and dark; `--all <dir>`
+  `tools/wikishots/`; Node 22.12 or newer; a Firefox or Chrome, `BROWSER`). It runs the PC build with a stand-in
+  Home Assistant in a headless browser and makes again every `docs/wiki/img/settings/*.png` a page names, light and dark; `--all <dir>`
   writes every page and card of the settings page into `<dir>` to choose new ones from (`page-<page>-<theme>.png`,
   `card-<page>--<card title>-<theme>.png`). After a change to the page, run it and commit what changed.
   Figures: CeTZ sources in `docs/img/src/` as the README's (`tools/figures.sh`). The Echo Show's screen:

@@ -17,8 +17,9 @@ page ([supported Echos](../../README.md#supported-echos)).
 - [When something goes wrong](#when-something-goes-wrong)
 
 **Which models the guided setup covers:** `scripts/setup.sh` is one guided run for every model marked ✅ in the
-README ([README › Install](../../README.md#install)). The Echo Dot 5, Dot 4 and Echo 4 are installed by hand from
-their pages.
+README ([README › Install](../../README.md#install)). The [Echo Dot 5](../../devices/cannoli/README.md#the-guided-setup) and the
+[Echo Dot 5 with clock](../../devices/cheesecake/README.md#the-guided-setup) each have a guided setup that is new and has
+not run on a real Echo yet.
 
 ## Before you start
 
@@ -45,8 +46,8 @@ Getting into the Echo is [R0rt1z2](https://github.com/R0rt1z2)'s work, not this 
 and boot-root are only ever run by hand, as his XDA thread for the model says, never from an installer or a script.
 So the setup shows you the thread, waits, and checks the Echo afterwards.
 
-The Echo Dot 5, Dot 4 and Echo 4 are rooted another way, with gamer-firebreak, Gamer92000's unofficial fork of [firebreak](https://github.com/bboe/firebreak)
-([Echo Dot 5](../../devices/cannoli/README.md), [Echo Dot 4](../../devices/brownie/README.md),
+The Echo Dot 5 (with or without clock), Dot 4 and Echo 4 are rooted another way, with gamer-firebreak, Gamer92000's unofficial fork of [firebreak](https://github.com/bboe/firebreak)
+([Echo Dot 5](../../devices/cannoli/README.md), [Echo Dot 5 with clock](../../devices/cheesecake/README.md), [Echo Dot 4](../../devices/brownie/README.md),
 [Echo 4](../../devices/laser/README.md)): ask about it there.
 
 If the unlock gets stuck, or the setup does not see that it went through: see
@@ -65,7 +66,7 @@ If the unlock gets stuck, or the setup does not see that it went through: see
   |---|---|
   | `--from <step>` | Skips ahead to that step. |
   | `--dry-run` | Shows every command without running one. |
-  | `--restart` | Starts over, for the next Echo. |
+  | `--restart` | Starts over, for the next Echo, without asking. |
 
 ## The firmware file
 
@@ -84,8 +85,12 @@ The setup asks for one download, the Echo's firmware: Amazon's own file. It wait
   it does not: [Home Assistant connection](Home-Assistant-connection.md).
 - **Name it.** The Echo names itself after its model and the end of its network address ("Echo Dot 3 5695c4"). Give
   it your own name in Home Assistant ([The name](Settings-page.md#the-name)).
-- **The next Echo:** `scripts/setup.sh --restart`, and `--preset hassmic-settings.conf` with the settings exported
-  from the first ([Export and import](Settings-page.md#export-and-import)).
+- **The next Echo:** run `scripts/setup.sh` again. Once an Echo is set up, it asks whether you are setting up
+  another one: answer yes and it starts over for the new Echo. Downloads, the build and the Wi-Fi details are kept.
+  If the Echo you set up is still plugged in, it asks you to unplug it first.
+  `scripts/setup.sh --restart` does the same without asking. To give the new Echo the first one's settings, export
+  them on the first one's settings page ([Export and import](Settings-page.md#export-and-import)); the install step
+  asks for the file, or pass it as `--preset hassmic-settings.conf`.
 
 ## What each model's page covers
 
@@ -95,8 +100,13 @@ Some models have troubleshooting of their own, for problems that only happen the
   fails after flashing, logs from the boot loader.
 - [Echo Dot 5 (cannoli)](../../devices/cannoli/README.md#troubleshooting): firmware older than 8349, the light ring
   stays dark, the layer is refused, the image does not fit.
+- [Echo Dot 5 with clock (cheesecake)](../../devices/cheesecake/README.md#troubleshooting): the firmware it came with
+  in 2022, the light ring or the clock stays dark, the layer is refused.
 - [Echo Dot 4 (brownie)](../../devices/brownie/README.md#troubleshooting): the layer is refused, the Dot is rooted
   already, not in TWRP where expected.
+- [Echo 4 (laser)](../../devices/laser/README.md#troubleshooting): the layer is refused, the Echo is rooted already or
+  had this port before, not in TWRP where expected. Where the guided setup stops, and why:
+  [its section](../../devices/laser/README.md#the-guided-setup).
 
 ## When something goes wrong
 

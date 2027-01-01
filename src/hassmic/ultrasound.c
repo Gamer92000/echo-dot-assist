@@ -29,6 +29,7 @@
  * -26 when one is set, as libambientlight.so treats it), and its next call connects anew: we attach again.
  */
 #include "ultrasound.h"
+#include "logread.h"
 #include <dlfcn.h>
 #include <errno.h>
 #include <pthread.h>
@@ -171,7 +172,7 @@ static void cv_setup(void)
 
 static atomic_int enabled, range_val = ULTRASOUND_RANGE_DEFAULT, sens_val = ULTRASOUND_SENS_DEFAULT;
 static atomic_int motion = -1, lost, muted;
-static int present = -1;
+static int present;                                  /* look()'s */
 static uint32_t uspd_sensor_id;
 static const char *fake_file;
 static void (*changed_cb)(void);
@@ -206,7 +207,7 @@ static int data_callback(uint32_t client_id, uint32_t data_bytes,
     int changed = live && !atomic_load(&muted) && atomic_exchange(&motion, last_state) != last_state;
     pthread_mutex_unlock(&cbmu);
     if (changed) {
-        fprintf(stderr, "ultrasound motion: %s (event=0x%x)\n", last_state ? "detected" : "clear", last_ev);
+        LOGT(LOG_LIGHTS, "ultrasound motion: %s (event=0x%x)\n", last_state ? "detected" : "clear", last_ev);
         if (changed_cb) changed_cb();
     }
     return 0;
@@ -227,19 +228,17 @@ static int resolve_sensor(uint32_t *id)
     return ok;
 }
 
-int ultrasound_present(void)
+static void look(void)
 {
-    if (present >= 0) return present;
-    present = 0;
     if ((fake_file = getenv("HASSMIC_FAKE_ULTRASOUND"))) {
         present = 1;
         fprintf(stderr, "ultrasound motion: available (fake file %s), off unless switched on\n", fake_file);
-        return present;
+        return;
     }
-    if (!load_ace()) return 0;
+    if (!load_ace()) return;
     if (ace.init() != 0) {
         fprintf(stderr, "ultrasound motion: aceSensors_init failed\n");
-        return 0;
+        return;
     }
     present = resolve_sensor(&uspd_sensor_id);
     /* Probed once, at hassmic's start: ace_sensorsd is init's from boot ("on boot"), well before root starts hassmic;
@@ -250,6 +249,13 @@ int ultrasound_present(void)
     fprintf(stderr, "ultrasound motion: %s", present ? "available, off unless switched on" : "no USPD sensor");
     if (present) fprintf(stderr, " (sensor id %u)", uspd_sensor_id);
     fputc('\n', stderr);
+}
+
+/* once: at start the settings' list asks on a thread of its own, maybe while the main thread still looks */
+int ultrasound_present(void)
+{
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, look);
     return present;
 }
 

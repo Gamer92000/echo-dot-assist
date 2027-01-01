@@ -87,6 +87,12 @@ const struct board board = {
      * mtk_pcm_I2S0dl1_start clocks out PCM).  In logcat, AudioALSAPlaybackHandlerNormal() -> open() -> first write takes
      * 93-110 ms (+ 85 ms = ~195 ms, well inside earsup.c's 400 ms D_MAX). */
     .cold_lead_ms = -1,
+    /* OpenSL ES's fast track waited ~633 ms in every player's start ("did not receive expected priority boost on time":
+     * avc denied setsched from system_server, 2026-11-29); the normal mixer reaches its first callback in 4 ms cold,
+     * 13 ms warm.  sepolicy.rules allows setsched since 2026-12-06, but installs before it keep their policy, and the
+     * fast track with it was never measured here */
+    .sl_perf_none = 1,
+    .music_ts_trusted = 1,          /* its AudioTrack timestamp known to be good (the maintainer, 2026-12-21) */
     /* TI TAS5805m amplifier: its "Master TAS5805m Playback Volume" is a digital volume, 0..158, 100 at boot, no dB table
      * (0.5 dB steps assumed: the chip's own).  Listened to with music at full volume, 2026-10-15: 115 and 120 clean, 122
      * clean, 130 distorted ("gross"); a rap track's bass then clipped at 122, so 118 is the limit: +9 dB on that assumption.  The
@@ -95,10 +101,13 @@ const struct board board = {
     .speaker_gain_stock = 100,
     .speaker_gain_steps = 2,
     .speaker_gain_limit = 118,
-    /* phone calls (docs/re-hfp.md): from the firmware, not run here.  MediaTek's MT8183 HAL with its BTSCO path and the
-     * kernel's legacy front ends VOIP_Call_BT_Playback / _Capture (mtk-soc-pcm-bt-dai.c, the DAI BT interface); an
-     * MT7663 behind the newer btmtksdio (v0.0.1.13), which sets the chip's PCM side itself after every reset, as on
-     * cannoli.  Its BTCVSD block is the integrated core's, which this board does not use */
-    .sco = SCO_PCM, .sco_play = "VOIP_Call_BT_Playback", .sco_cap = "VOIP_Call_BT_Capture", .sco_play_ch = 1, .sco_cap_ch = 1,
+    /* phone calls (docs/re-hfp.md "The Echo Show 8 2nd gen's pins"): from the firmware, this path not run yet.  An MT7663
+     * behind btmtksdio v0.0.1.13, which sets the chip's PCM side itself after every reset, with cannoli's command.  The
+     * HAL's own BTSCO devices, VOIP_Call_BT_Playback / _Capture, drive the SoC's DAI BT / MRG interface, which no pin
+     * state of its device tree selects: a call on them was garbled noise (issue #476).  The device tree muxes I2S3_DO (GPIO3) and
+     * I2S0_BCK / _LRCK / _DI (GPIO5-7), I2S1 and I2S2 being the speaker's amplifier and the microphones' ADC: taken for
+     * the chip's PCM pins.  The control has I2S0 and I2S3 share one clock pair, and is read as the devices start */
+    .sco = SCO_PCM, .sco_play = "I2S3DL3_PLayback", .sco_cap = "I2S0VUL2_Capture", .sco_play_ch = 2, .sco_cap_ch = 2,
+    .sco_route = (const char *const[]){ "Audio_I2S0_I2S3_4pin", NULL },
     .sco_msbc_chip = 1,             /* not run here: an MT7663 as cannoli's, measured there (2026-11-25) */
 };

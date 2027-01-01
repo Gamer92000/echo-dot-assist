@@ -1,6 +1,7 @@
-# Laser NS6575 / 8349, Firebreak's laser route.  The policy is patched in the ext4 image by laser-os-builder, after
-# its own root rules (permissive su and what the root services need); the domain rules of
-# scripts/system/sepolicy-hassmic.rules and sepolicy-mirror.sh's follow this file (install-boot.sh shows the chain).
+# Laser NS6575 / 8349, Firebreak's laser route.  The policy is patched in the ext4 image as firebreak makes the rooted
+# one, by the chain of this model's layer (scripts/overlay.py): firebreak's own root rules first (permissive su and
+# what the root services need), then devices/laser/sepolicy.rules and scripts/system/sepolicy-hassmic.rules, the
+# mirror script's rules after each.
 # Run after the imported stock USB actions: mt851x otherwise enables TCP 5555.
 # Keep the root transport on USB and override a saved stock 'none' setting.
 on boot

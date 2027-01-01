@@ -92,6 +92,7 @@ int wyoming_reply_active(void);                 /* lock held: a reply is streami
 int wyoming_reply_open(void);                   /* lock held: the client is still sending the reply */
 int wyoming_discarding(void);                   /* lock held: discarded clips still have stops in the playback queue */
 int wyoming_discard_reply(void);                /* lock held: abort an open reply and wait for its playback boundary */
+void wyoming_end_reply(void);                   /* lock held: queue the open clip’s end once */
 void wyoming_cut_reply(void);                   /* lock held: remote wake cuts the clips already started */
 void wyoming_clear_cut(void);                   /* lock held: forget the cut when its request ends */
 int wyoming_last_stop_cut(void);                /* lock held: the last played() was for a cut clip */
@@ -103,8 +104,6 @@ void esphome_cancel_turn_follow_up(void);         /* lock held: withdraw the Ass
 void esphome_played_ready(void);                 /* lock held: start any reply waiting for the playback flush */
 void esphome_turn_timeout(void);                /* lock held: cancel the expired turn and drain its terminal event */
 void esphome_tick(void);                        /* lock held: close a voice link with an overdue response or run end */
-void esphome_prepare_wake(void);                 /* lock held: accept a wake before its start can be encoded */
-int core_wake_start_held(void);                 /* lock held: a verified wake still needs its aligned audio */
 
 extern pthread_mutex_t core_lock;               /* guards state, the client socket (writes) and everything marked "lock held" */
 extern const char *core_name;                   /* "Echo Dot 2 5695c4": the model and the MAC's end (main.c name_make) */
@@ -112,7 +111,8 @@ const char *core_node_name(void);               /* "echo-dot-2-5695c4": the ESPH
 void core_node_of(const char *name, char node[64]);  /* any Echo's node from its name ("Echo Dot 2 5695c4"); a node stays */
 void core_identify(void);                       /* rainbow ring for 10 s and a sound: which Echo is this */
 int  core_ha_peers(uint32_t *addr, int max);    /* proto->peers under the lock (radio.c); no lock held */
-void core_mdns_refresh(void);                   /* the avahi service file written anew (ESPHome: radio.c's coordinator) */
+int  core_mdns_check(void);                     /* the avahi service file written anew where radio.c's coordinator is missing
+                                                 * from it or left in it (ESPHome); -1: it could not be; no lock held */
 void core_sound_preview(int s);                 /* sounds.h's sound once (the page's Sounds card), lock or not */
 /* Setup (OOBE): 1 from an install or a reset until Home Assistant took the Echo on (its voice assistant subscribed:
  * state/adopted); the ring shows stock's setup spinner meanwhile.  Any thread */
@@ -148,6 +148,7 @@ int  core_follow_up(void);                       /* the pipeline being started a
 void core_restart_after(void);                  /* start another pipeline once the current one has finished */
 void core_cancel_follow_up(void);                /* lock held: drop a conversation follow-up queued by the server */
 int  core_wake_run_ended(int failed);            /* lock held: a run ended during a reply; 1: the one that only listened for the wake word */
+void core_wake_clip_outcome(const char *event);   /* lock held: what Home Assistant said of this run's own wake word, onto its clip (wakeclip.h) */
 void core_run_over(void);                        /* lock held: the run has ended while its reply is (about to be) spoken; with -w remote the wake word may cut it */
 void core_expect_abort(void);                    /* lock held: absorb one error from an aborted run */
 void core_clear_abort(void);                     /* lock held: the next error belongs to the current run */
@@ -166,6 +167,7 @@ int  core_sound_on(int s, int set);              /* sounds.h's sound has its swi
 int  core_wake_in_request(int set);              /* the request's audio from the wake word on, not after it; -1 reads */
 int  core_end_of_request(int set);               /* the end of a request heard on the Echo (micend.h: MICEND_*), -1 reads */
 int  core_stop_ends_listening(int set);          /* "<wake word>, stop" also ends listening (main.c stop_word), -1 reads */
+int  core_stop_check(int set);                   /* "<wake word>, stop" checked before it is acted on (main.c stop_keyword), -1 reads */
 int  core_answer_by_voice(int set);              /* "<wake word>, answer" also answers a Drop In or a plugin's call (main.c
                                                     core_transcript; a phone's always), -1 reads */
 int  core_bt_announce(int set);                  /* same: "Connected to <name>" spoken (the chime: its own sound) */
@@ -179,6 +181,8 @@ enum { VOL_ASSISTANT, VOL_SOUNDS, VOL_TIMERS, VOL_CALLS, VOL_KINDS };
 #define VOL_OFFSET_MAX 100
 int  core_separate_volumes(int set);
 int  core_even_volume(int set);           /* setting even_volume: the same dB per point (main.c vol_even) */
+int  core_volume_step(int set);           /* setting volume_button_step: points a press of a volume button moves (-1 reads) */
+#define VOL_STEP_MAX 20
 int  core_kind_volume(int kind, int set);
 int  core_kind_linked(int kind, int set);
 int  core_kind_offset(int kind);
@@ -242,6 +246,7 @@ int  core_eq(int band);                          /* speaker equalizer, 0 bass / 
 void core_set_eq(int band, int db);              /* the mixer keeps it across reboots */
 int  core_led_auto(int set);                     /* LED ring follows the light sensor (stock's own engine, the default); -1 reads */
 int  core_led_brightness(int set);               /* 0..100; set >= 0 fixes the level (auto off); -1 reads what the ring shows */
+int  core_offline_ring(int set);                 /* setting offline_ring: the ring shows that Home Assistant is away; -1 reads.  Lock held */
 float core_lux(void);                            /* light sensor in lux as stock reads it (no lock needed); NAN: none */
 int  core_led_has_auto(void);                    /* a light sensor and an engine that follows it: auto brightness offered */
 /* Sound detection (sound.h): off by default.  The events Home Assistant may get, one per sound the model tells apart. */

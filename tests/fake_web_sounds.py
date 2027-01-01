@@ -106,6 +106,9 @@ async def main():
     try:
         page = e.page(); c = await e.connect()
         snd = lambda: {x["id"]: x for x in page.state()["sounds"]}
+        now = lambda name: next(x["value"] for x in page.state()["settings"] if x["name"] == name)
+        check(now("wake_sound") == 2, f"a new Echo: the wake sound on Automatic ({now('wake_sound')})")
+        page.set(wake_sound="on")                               # at once after the wake word, as the checks below have it
         s = snd()
         check(list(s) == ["wake", "touch", "mics_off", "mics_on", "volume", "bluetooth_on", "bluetooth_off", "identify", "drop_in",
                           "call_on", "call_off", "ring_in", "ring_out"], f"the page is told every sound one's own can stand in for: {list(s)}")

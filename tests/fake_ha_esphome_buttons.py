@@ -75,6 +75,63 @@ async def main(e):
     c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
     await sync(c)
 
+    # A run cancelled before its RUN_START came, the next asked for at once: the RUN_START that comes then may be the
+    # cancelled run's (aborted by Home Assistant: a start, an end, nothing told), and its RUN_END ended the next run.
+    # late: how many cancelled runs had begun at HA. A missing RUN_END is tested in fake_talk_duplex.
+    async def mic_closed():
+        await sync(c)
+        va.mic.clear()
+        await asyncio.sleep(0.25)
+        return not va.mic and not stopped
+
+    async def cancelled_unseen(n, late=0):
+        started.clear(); stopped.clear(); e.wake(); await asyncio.wait_for(started.wait(), 5)
+        for i in range(n):
+            started.clear(); proc.send_signal(signal.SIGUSR2); await until(lambda: True in stopped); stopped.clear()
+            e.wake()
+            # Buffer the new request. An abort before RUN_START can produce just RUN_END.
+            if i < late:
+                c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+                c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_START, None)
+            await sync(c)
+            check(not started.is_set(), "the replacement waits for the cancelled run's end")
+            c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+            await asyncio.wait_for(started.wait(), 5)
+        await sync(c); stopped.clear()
+    for n, late in ((1, 1), (1, 0), (2, 2), (2, 1)):
+        await cancelled_unseen(n, late)
+        await sync(c)
+        check(not stopped, f"{n} cancelled before RUN_START, {late} of them begun: the next run goes on (stops {stopped})")
+        before = os.path.getsize(play); i0 = e.log().count("speaking -> idle")
+        c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+        c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_START, None)
+        c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "turn on the light"})
+        c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_END, {"url": f"http://127.0.0.1:{HTTP_PORT}/reply.wav"})
+        c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+        await until(lambda: os.path.getsize(play) - before >= 48000)
+        check(os.path.getsize(play) - before == 48000, f"and its reply plays: {os.path.getsize(play) - before} bytes")
+        await until(lambda: e.log().count("speaking -> idle") > i0)
+    # the next run refused, with and without a RUN_START, and one that ends without a word once nothing is outstanding
+    for begun in (True, False):
+        await cancelled_unseen(1)
+        if begun: c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+        c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "x", "message": "end of test pipeline"})
+        c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None); await sync(c)
+        check(await mic_closed(), f"the run after a cancelled one refused (RUN_START {begun}): it ends (stops {stopped})")
+    # Home Assistant ends the next run without speech. Watch live audio, since it needs no further abort.
+    await cancelled_unseen(1)
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+    await sync(c)
+    check(await mic_closed(), f"the current run ended by Home Assistant with nothing told: it ends (stops {stopped})")
+    started.clear(); stopped.clear(); e.wake(); await asyncio.wait_for(started.wait(), 5)
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "x", "message": "end of test pipeline"})
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None); await sync(c)
+    started.clear(); stopped.clear(); e.wake(); await asyncio.wait_for(started.wait(), 5)
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None); await sync(c)
+    check(await mic_closed(), f"nothing outstanding: a run's RUN_END ends it as ever (stops {stopped})")
+
     # The buttons in Home Assistant (issue #26): the event entity "Button", beside what each key does on the Echo.  A
     # press is told when let go within 1 s, a hold once at 1 s while still down; both volume keys down are a pair
     # (arbitration), no presses; a press that lets a browser in is not told
@@ -201,7 +258,29 @@ async def main(e):
     c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
     await until(lambda: len(wevs()) >= n0 + 4)
     check(wevs()[n0 + 2:] == ["detected", "no_speech"], f"the next wake word's run: its own events ({wevs()[n0 + 2:]})")
-    unsub(); va = assistant(c); started = va.started; await sync(c)
+    # When HA changes its wake verification subscription mid-run (#370), events on the old
+    # connection cannot be attributed to the replacement. Reconnect before accepting more audio.
+    ww.clear(); proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(ww.wait(), 5)
+    unsub(); va.subscribe(c)
+    check(await until(lambda: not c.is_connected), "resubscribing during a live run retires the old voice link")
+    c = APIClient("127.0.0.1", PORT, None); await c.connect(login=True)
+    va = assistant(c); started, stopped = va.started, va.stopped
+    await sync(c)
+    # (the log is read for what did not happen only once a line written after it is there: its reader may lag)
+    listening, idle = (lambda: e.log().count("-> listening")), (lambda: e.log().count("-> idle"))
+    l0, i0, t0 = listening(), idle(), e.log().count("thinking -> idle")
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_START, None)     # what Home Assistant still sends for it
+    await sync(c)
+    started.clear(); stopped.clear(); proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
+    await until(lambda: listening() > l0)                                # the next wake word's run
+    check(listening() == l0 + 1, f"the ended run's STT_START dropped: listening once, for the next run ({listening() - l0})")
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_VAD_END, None)
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+    await until(lambda: idle() > i0); await sync(c)
+    # taken, the old RUN_END would have ended the run while it streamed (a stop to Home Assistant, listening -> idle)
+    check(not stopped and idle() == i0 + 1 and e.log().count("thinking -> idle") == t0 + 1,
+          f"the new run ends by its own events, after its VAD end (stops {stopped}, {idle() - i0} ends)")
 
     # "Last heard" and "Last reply" (issue #53): off by default; on, the transcript and the answer, both cleared when a
     # run starts (the same request twice is a change), a reply over Home Assistant's 255 characters cut on a character

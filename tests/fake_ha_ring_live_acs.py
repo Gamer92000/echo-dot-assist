@@ -8,6 +8,7 @@ slot of its own meanwhile), an effect streaming frames; the Echo's own first: th
 ring and while muted, not one frame meanwhile, set again after; ledcontroller started again (the shim's connection
 gone): set again; stop and off: unset; killed outright: the next start unsets it."""
 import asyncio, os, shutil, signal, subprocess, sys, tempfile
+os.environ.setdefault("HASSMIC_LOG_TOPICS", "all")     # every topic of the log and its words: tests read the detail (logread.h)
 from aioesphomeapi import APIClient, LightInfo, LightState, SelectInfo, SwitchInfo, VoiceAssistantEventType as Ev
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -153,14 +154,17 @@ async def main():
         c.light_command(ring.key, effect="None")
         await asyncio.sleep(0.4); open(leds, "w").close(); conns = shim.conns
         shim.drop()
-        await until(lambda: ops(SLOT) == ["-s"] and shim.conns > conns, 3)
+        await until(lambda: ops(SLOT) == ["-s"] and shim.conns > conns and px()[5:6] == ["FF3700"], 3)
         check(ops(SLOT) == ["-s"] and shim.conns == conns + 1 and px()[5] == "FF3700",
-              f"ledcontroller started again, the picture still: drawn and set again on a new connection ({ops(SLOT)}, {shim.conns - conns})")
+              f"ledcontroller started again, the picture still: drawn and set again on a new connection ({ops(SLOT)}, {shim.conns - conns}, {px()[5:6]})")
 
         # a design of the library from the select, through the slot
-        c.select_command(sel.key, "Sunrise")
-        await until(lambda: px()[0:1] == ["FF3700"])
-        check(px()[0] == "FF3700", f"design \"Sunrise\": its frame through the slot ({px()[:2]})")
+        n0 = len(frames()); c.select_command(sel.key, "Sunrise")
+        # (its own frame, FF8000's green 38 and the next LED dark: the light's before it is FF3700 all round, and the
+        # check that asked for that passed on the light and failed once the design was quick enough: CI, 2026-12-30)
+        await until(lambda: any(f.splitlines()[-1].split(":")[1].startswith("FF3800,000000,") for f in frames()[n0:]))
+        got = [f.splitlines()[-1].split(":")[1].split(",")[:2] for f in frames()[n0:]]
+        check(["FF3800", "000000"] in got, f"design \"Sunrise\": its frame through the slot ({got[:3]})")
         c.select_command(sel.key, "None")
 
         # stop and off: nothing of ours left, the slot unset

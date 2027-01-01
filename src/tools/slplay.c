@@ -1,7 +1,8 @@
 /*
  * slplay - raw PCM through Android's AudioFlinger, as hassmic's players play it (audio_android.c: OpenSL ES, the music
  * stream): the Android models' mixplay.  The music stream's volume index applies, so what it plays at each index is what
- * hassmic's sounds do there (tools/vol-curve.py measures the curve with it).
+ * hassmic's sounds do there (tools/vol-curve.py measures the curve with it).  Built with the model's board.c: the player
+ * takes the path hassmic's take there (board.sl_perf_none), whose timing and cold start differ (tools/cold-lead.py).
  *
  *   slplay [-r rate] [-c channels] < pcm      s16le, default 48000 Hz mono; plays to the end of its input
  */
@@ -15,15 +16,18 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "board.h"
+#include "monocond.h"
+
 #define NBUF 4
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t cond = PTHREAD_COND_INITIALIZER;
+MONO_COND(cond)
 static int busy;                                /* buffers with the player */
 
 /* lock held: until busy < limit, 2 s at most (a buffer is 20 ms: the player stopped).  0, or -1 */
 static int wait_busy(int limit)
 {
-    struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts); ts.tv_sec += 2;
+    struct timespec ts = mono_in(2000);
     while (busy >= limit) if (pthread_cond_timedwait(&cond, &lock, &ts) == ETIMEDOUT) { fprintf(stderr, "slplay: the player stopped taking buffers\n"); return -1; }
     return 0;
 }
@@ -65,7 +69,7 @@ int main(int argc, char **argv)
     SLAndroidConfigurationItf cfg; SLint32 type = SL_ANDROID_STREAM_MEDIA; SLuint32 perf = SL_ANDROID_PERFORMANCE_NONE;
     if (!(*po)->GetInterface(po, SL_IID_ANDROIDCONFIGURATION, &cfg)) {
         (*cfg)->SetConfiguration(cfg, SL_ANDROID_KEY_STREAM_TYPE, &type, sizeof type);
-        (*cfg)->SetConfiguration(cfg, SL_ANDROID_KEY_PERFORMANCE_MODE, &perf, sizeof perf);
+        if (board.sl_perf_none) (*cfg)->SetConfiguration(cfg, SL_ANDROID_KEY_PERFORMANCE_MODE, &perf, sizeof perf);
     }
     if ((*po)->Realize(po, SL_BOOLEAN_FALSE) || (*po)->GetInterface(po, SL_IID_PLAY, &play) ||
         (*po)->GetInterface(po, SL_IID_ANDROIDSIMPLEBUFFERQUEUE, &q) || (*q)->RegisterCallback(q, done, NULL)) {
