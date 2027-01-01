@@ -2,6 +2,14 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2027-01-01 — An Echo that lost the Wi-Fi tries again by itself
+
+- **An Echo Dot 5 that lost its Wi-Fi stayed away for almost a day, until it was unplugged.** It kept its old network
+  address, took that for a working connection and did nothing. Now the Echo Dots, the Echo 2 and the Echo 4 also look at
+  the connection itself: after a minute without one they start Amazon's Wi-Fi service again, as they already did when the
+  address was gone, and the log says so. Tested on the PC only: whether this brings back an Echo that hangs the same way is
+  not known yet.
+
 ## 2026-12-31 — A pause after the wake word no longer ends the request
 
 - **"Wake word in the request": you can pause after the wake word** (issue #349). Home Assistant took the wake word for the
