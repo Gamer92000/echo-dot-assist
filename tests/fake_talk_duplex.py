@@ -254,7 +254,11 @@ async def button_open_inactive_reply(secondary, transcript):
 
 
 async def remote_announcement_button(secondary):
-    with echo(*wyoming_args(duplex=True, secondary=secondary), "-w", "remote") as (proc, play, log):
+    with tempfile.TemporaryDirectory() as tmp, echo(*wyoming_args(True, secondary), "-w", "remote",
+            extra_env={"HASSMIC_FAKE_SOURCE": tmp + "/music"}) as (proc, play, log):
+        music = Path(tmp) / "music"
+        music.write_text("play\n")
+        assert await until(lambda: logged(log, "fake source: plays", 0))
         async with AsyncTcpClient("127.0.0.1", WYOMING_PORT if secondary else PORT) as client:
             await client.write_event(RunSatellite().event())
             assert (await receive(client, "run-pipeline")).data["start_stage"] == "wake"
@@ -262,6 +266,7 @@ async def remote_announcement_button(secondary):
             await reply(client)
             assert await until(lambda: os.path.exists(play) and os.path.getsize(play) > 0), "announcement did not play"
             await button_cut(proc, client, remote=True)
+            assert music.read_text().strip() == "play", "a separate music source took the press"
             await client.write_event(AudioStop().event())
             assert logged(log, "barge-in"), "the button did not cut the announcement"
     print(f"ok   {'-Y -D' if secondary else '-D'}: the button cuts a remote-wake announcement and starts ASR")
@@ -274,10 +279,11 @@ async def stop_open_duplex_reply(secondary, session, remote=False):
             if remote:
                 assert (await receive(client, "run-pipeline")).data["start_stage"] == "wake"
                 await receive(client, "audio-chunk")
+                await client.write_event(Detection(name="alexa").event())
             else:
                 await client.write_event(Event("ping"))
                 await receive(client, "pong")
-            if session:
+            if session and not remote:
                 proc.send_signal(signal.SIGUSR1)
                 await receive(client, "run-pipeline")
                 await receive(client, "audio-chunk")
@@ -288,7 +294,12 @@ async def stop_open_duplex_reply(secondary, session, remote=False):
             await client.write_event(AudioChunk(rate=rate, width=2, channels=2, audio=old_pcm).event())
             assert await until(lambda: os.path.exists(play) and os.path.getsize(play) > 0), "first chunk did not play"
             assert spool_files(proc), "the old audio was not spooled"
-            if session or remote:
+            if remote:
+                await client.write_event(Detection(name="alexa").event())
+                if session: await client.write_event(Event("voice-stopped"))
+                await client.write_event(Event("ping"))
+                await receive(client, "pong", reject="played")
+            elif session:
                 proc.send_signal(signal.SIGUSR1)
                 wake = "wake word during the reply: left to the client"
                 assert await until(lambda: logged(log, wake, secs=0)), "the wake word was not processed"
@@ -306,7 +317,7 @@ async def stop_open_duplex_reply(secondary, session, remote=False):
             await receive(client, "pong", reject="played")
             assert os.path.getsize(play) == before, "the stopped clip played more audio"
     mode = "-Y -D" if secondary else "-D"
-    if remote: mode += " -w remote"
+    if remote: mode += " after remote detection" + (" and voice-stopped" if session else "")
     print(f"ok   {mode}: stop ends the open {'reply' if session else 'announcement'} and discards late audio")
 
 
@@ -1077,10 +1088,7 @@ async def crossing_clip(secondary):
                 await send(client, 200, False)
                 await client.write_event(Event("ping"))
                 await receive(client, "pong", reject="played")
-                def drained():
-                    try: return not os.read(speaker, 4096)
-                    except BlockingIOError: return False
-                assert await until(drained)
+                assert await until(lambda: speaker_drained(speaker))
                 await expect_button_run(client, clips=2, remote=True)
         async with AsyncTcpClient("127.0.0.1", endpoint) as fresh:
             await fresh.write_event(RunSatellite().event())
@@ -1088,6 +1096,40 @@ async def crossing_clip(secondary):
             assert run.data["start_stage"] == "wake"
             await receive(fresh, "audio-chunk", reject="played")
     print(f"ok   {'-Y ' if secondary else ''}-D: an audio-start crossing the button cut cannot strand ASR or the next client")
+
+
+async def muted_button_cut(secondary):
+    """Pause before the button, or mute while its cut drains. Acknowledge the clip without opening ASR."""
+    with echo(*wyoming_args(True, secondary), "-y", "remote") as (proc, play, log), held_speaker(play) as (speaker, full):
+        async with contextlib.AsyncExitStack() as stack:
+            if secondary:
+                ha, _, _ = await stack.enter_async_context(esphome_voice())
+                entities, _ = await ha.list_entities_services()
+                mute = next(e.key for e in entities if e.object_id == "mute")
+            client = await stack.enter_async_context(AsyncTcpClient("127.0.0.1", WYOMING_PORT if secondary else PORT))
+            await client.write_event(RunSatellite().event())
+            await receive(client, "run-pipeline")
+            await client.write_event(Detection(name="alexa").event())
+            await send(client, 3000, False)
+            assert await until(full)
+            await asyncio.sleep(0.15)
+            await client.write_event(Detection(name="alexa").event())
+            assert await until(lambda: logged(log, "speaking -> listening", 0))
+            if secondary:
+                proc.send_signal(signal.SIGUSR2)
+                assert await until(lambda: logged(log, "barge-in", 0))
+                ha.switch_command(mute, True)
+                await sync(ha)
+            else:
+                await client.write_event(PauseSatellite().event())
+            await client.write_event(Event("ping"))
+            await receive(client, "pong", reject="played")
+            if not secondary: proc.send_signal(signal.SIGUSR2)
+            assert await mic_chunks_during(client, 0.15) == (0, False, 0)
+            assert await until(lambda: speaker_drained(speaker), 1)
+            assert (await asyncio.wait_for(client.read_event(), 1)).type == "played"
+            assert await mic_chunks_during(client, 0.2) == (0, False, 0)
+    print(f"ok   {'-Y mute during a cut' if secondary else 'pause before a cut'}: one played, no new capture")
 
 
 async def earlier():
@@ -2352,6 +2394,11 @@ def held_speaker(play):
         yield fd, lambda: int.from_bytes(fcntl.ioctl(fd, termios.FIONREAD, bytes(4)), sys.byteorder) == capacity
     finally:
         os.close(fd)
+
+
+def speaker_drained(fd):
+    try: return not os.read(fd, 4096)
+    except BlockingIOError: return False
 
 
 def drain_speaker(fd, played):
@@ -5639,6 +5686,8 @@ async def main():
         await stop_open_duplex_reply(secondary, session=True)
         await stop_open_duplex_reply(secondary, session=False)
         await stop_open_duplex_reply(secondary, session=False, remote=True)
+        await stop_open_duplex_reply(secondary, session=True, remote=True)
+        await muted_button_cut(secondary)
         await idle_remote_button(secondary)
 
     await duplex_cases(True)

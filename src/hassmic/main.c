@@ -1255,6 +1255,10 @@ int core_voice_is(const struct proto *owner) { return voice == owner; }
 int core_voice_ready(const struct proto *owner) { return core_voice_is(owner) && satellite_running; }
 static int voice_linked(void) { return voice == proto ? connected : satellite_running; }
 static int voice_duplex(void) { return voice == &proto_wyoming && duplex; }
+/* A remote wake can put the next request in LISTENING or THINKING while the reply still plays. */
+static int duplex_playing(void) { return voice_duplex() && wyoming_reply_active(); }
+static int reply_playing(void) { return state == SPEAKING || duplex_playing(); }
+
 static void pause_told(void);
 static void mic_put(const void *pcm, size_t len)
 {
@@ -1867,8 +1871,8 @@ static void mics_off(void)
     if (barge_in) fprintf(stderr, "muted: the run that was to follow does not start\n");
     barge_in = 0; barge_src = 0;
     if (proto == &proto_esphome) esphome_clear_start_conversation();
-    if (voice_duplex() && wyoming_reply_active() && !atomic_load(&flush_playback)) {
-        /* Remote wake can put the run in LISTENING while an older reply is still playing. */
+    if (duplex_playing()) {
+        /* Even during a local cut, Q_STOP still owes the client played. Mute cancels only the new request. */
         int was_streaming = atomic_load(&streaming);
         if (run_source && was_streaming && !wake_wait) duplex_paused = 1;
         wake_wait = 0;
@@ -2281,8 +2285,8 @@ static void trigger_held(int touch, const struct wake_detection *wake)    /* cor
             wake_sound_word();
             pipeline_start(wake, PLUGIN_REQ_WAKE_WORD);
         }
-    } else if (touch && core_muted() && voice_duplex() && wyoming_reply_active()) {
-        /* The button can silence a reply while muted, but must never start capture. */
+    } else if (touch && (core_muted() || link_paused) && duplex_playing()) {
+        /* The button can silence a reply while muted or paused without starting capture. */
         interrupt_reply();
     } else if (!satellite_running || core_muted()) {
         /* Nothing to talk to, or privacy latch on.  Without Home Assistant the Echo used to do nothing at all here: no
@@ -2332,9 +2336,8 @@ static void trigger_held(int touch, const struct wake_detection *wake)    /* cor
             LOGT(LOG_REQUESTS, "wake word during an open reply: resuming duplex capture (-D)\n");
             resume_duplex_capture(wake);
         } else LOGT(LOG_REQUESTS, "wake word during the reply: left to the client (-D)\n");
-    } else if ((state == SPEAKING || (touch && voice_duplex() && wyoming_reply_active())) &&
+    } else if ((state == SPEAKING || (touch && duplex_playing())) &&
                (!atomic_load(&flush_playback) || (voice == &proto_esphome && esphome_reply_retrying()))) {
-        /* A remote detection can leave the reply playing even in LISTENING. */
         LOGT(LOG_REQUESTS, "barge-in\n");
         wake_cut_ms = mono_ms();
         barge_in = 1; barge_src = touch ? PLUGIN_REQ_BUTTON : PLUGIN_REQ_WAKE_WORD;
@@ -2365,7 +2368,7 @@ static int music_stop(void)
  * Assistant's VAD end), not one the "stop" is for (run: 1).  A Drop In each caller ends first */
 static int stop_is_here(int run)
 {
-    return atomic_load(&alarm_on) || state == SPEAKING || (!run && state == THINKING) || (heard_ms && wake_cut_ms >= heard_ms);
+    return atomic_load(&alarm_on) || reply_playing() || (!run && state == THINKING) || (heard_ms && wake_cut_ms >= heard_ms);
 }
 
 /* The keyword's check (stop_keyword) generation: bumped under core_lock by every wake word (on_wake) and every "stop"
@@ -2424,8 +2427,8 @@ static void stop_word(const unsigned *gen)
         /* not by wake_cut_ms: that would take a "stop" transcript within 10 s for one of a cut here (core_transcript) */
         if ((told = ringstop_forward(who, sizeof who))) { LOGT(LOG_REQUESTS, "stop: nothing here, %s rings: told to stop\n", who); ended = 1; }
     }
-    stop_cut = ended || state == SPEAKING || (state == THINKING && !own);     /* THINKING: the round's winner cancels it (trigger) */
-    if (state == SPEAKING) {
+    stop_cut = ended || reply_playing() || (state == THINKING && !own);     /* THINKING: the round's winner cancels it (trigger) */
+    if (reply_playing()) {
         LOGT(LOG_REQUESTS, "stop: reply cut\n");
         barge_in = 0;
         wake_sound_drop();
@@ -4655,7 +4658,7 @@ static void on_action(void)
     button_event(BUTTON_ACTION, 0);
     if (core_call_button()) return;                     /* a call rang (answered) or ran (ended): Drop In's, a plugin's */
     pthread_mutex_lock(&core_lock);
-    int busy = state == LISTENING || state == THINKING;
+    int busy = state == LISTENING || state == THINKING || duplex_playing();
     pthread_mutex_unlock(&core_lock);
     if (!busy && !atomic_load(&alarm_on) && music_button()) return;   /* a ring is trigger's to stop */
     atomic_store(&trigger_pending, 2);                  /* 2: touch */
@@ -5800,7 +5803,7 @@ static void *capture_thread(void *arg)
             long long now = mono_ms();
             long long active = atomic_load(&tts_active_ms);
             /* Remote wake can keep the request listening while the same duplex reply continues to play. */
-            if (voice_duplex() && wyoming_reply_active() && !atomic_load(&flush_playback) &&
+            if (duplex_playing() && !atomic_load(&flush_playback) &&
                 ((active && mono_ms() - active < 2000) || core_tts_queued() > 0))
                 state_since = now;
             if (now - state_since > PIPELINE_TIMEOUT * 1000LL) {
