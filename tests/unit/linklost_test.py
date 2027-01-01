@@ -26,7 +26,7 @@ WPA_CLI = r'''#!/bin/bash
 [ -s $T/wpa ] || exit 255
 case "$*" in
 *" status") cat $T/wpa;;
-*" list_networks") printf 'network id / ssid / bssid / flags\n'; [ ! -s $T/saved ] || printf '0\tHome\tany\t[CURRENT]\n';;
+*" list_networks") printf 'network id / ssid / bssid / flags\n'; while read -r i; do printf '%s\tHome\tany\t\n' $i; done < $T/saved;;
 esac
 '''
 
@@ -49,7 +49,7 @@ class Echo:
         for d in ("wifi", "bin", "net/wlan0"): os.makedirs(f"{tmp}/{d}")
         self.put("wifi.sh", f'case $1 in saved) exec sh "{ROOT}/scripts/device/wifi.sh" saved "$T/state" "$T/wifi";; esac\n')
         self.put("bin/wpa_cli", WPA_CLI); os.chmod(tmp + "/bin/wpa_cli", 0o755)
-        self.put("saved", "1\n"); self.put("svc", svc + "\n"); self.addr("192.168.1.59"); self.wpa("COMPLETED")
+        self.put("saved", "0\n"); self.put("svc", svc + "\n"); self.addr("192.168.1.59"); self.wpa("COMPLETED")
         for f, v in (state or {}).items(): getattr(self, f)(v)
         self.put("run.sh", STUBS + wpa + block.replace("/sys/class/net/", "$T/net/") + netwatch + "netwatch\n")
         self.p = subprocess.Popen([shutil.which("bash"), tmp + "/run.sh"],
@@ -133,10 +133,10 @@ try:
     check("an answer goes before the carrier: off the network with a carrier is a lost link", len(o) == 1 and "start wifisvc" in o[0], o)
     e.end()
 
-    e = echo(); os.makedirs(e.t + "/wifi/lock"); e.wpa("SCANNING")
+    e = echo(); e.wpa("SCANNING"); e.looks(5); os.makedirs(e.t + "/wifi/lock")
     check("a switch of networks (wifi.sh's lock): left alone", e.looks(30) == [])
     os.rmdir(e.t + "/wifi/lock")
-    check("... and its time does not count", e.looks(5) == [] and len(e.looks()) == 1)
+    check("... and the count starts again after it", e.looks(5) == [] and len(e.looks()) == 1)
     e.end()
 
     e = echo(); e.wpa("SCANNING"); e.looks(5); os.makedirs(e.t + "/wifi/lock"); e.addr(""); e.looks(); os.rmdir(e.t + "/wifi/lock"); e.addr("192.168.1.59")
@@ -145,6 +145,10 @@ try:
 
     e = echo(); e.wpa("SCANNING"); e.looks(5); e.addr(""); e.looks(); e.addr("192.168.1.59")
     check("the address gone for a look: the count starts again", e.looks(5) == [] and len(e.looks()) == 1)
+    e.end()
+
+    e = echo(); e.put("saved", "0\n1\n2\n"); e.wpa("SCANNING")
+    check("several saved networks: wifisvc started as with one", e.looks(5) == [] and len(e.looks()) == 1)
     e.end()
 
     e = echo(); e.put("saved", ""); e.wpa("INACTIVE")

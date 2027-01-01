@@ -1612,9 +1612,9 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   every look while it stands); again after 10, 20, 40, then 60 min, by `/proc/uptime`; only a link resets the backoff;
   the port also from ARGS' `-p` (`hl_port`).  `make unit-hasslink`.
 - **A lost link whose address stayed** (main.sh `link_lost`, block `linklost`): `dhcpcd -K` keeps the address, so netwatch
-  asks wpa_supplicant too (no answer: the interface's carrier): 60 s without `wpa_state=COMPLETED` start wifisvc as no
-  address does, the state in boot.log;
-  wifisvc is stopped only once the link is up.  `make unit-linklost`.
+  asks wpa_supplicant too: 60 s without `wpa_state=COMPLETED` start wifisvc as no address does, the state in boot.log;
+  wifisvc is stopped only once the link is up.  No answer: nothing is started, and the interface's carrier says whether
+  the link is up.  `make unit-linklost`.
 - **Setup (OOBE) and factory reset** (`improv.c`, `main.c`): not set up = from an install or a reset until Home
   Assistant's voice assistant subscribed (`core_link` ready -> `state/adopted`; an existing `state/api_key` counts);
   stock's orange `setup-mode` spinner meanwhile (`core_oobe`).  `improv.c` = Improv Wi-Fi over BLE on `ble.c`'s peripheral role (advertising +
