@@ -50,9 +50,12 @@ async def main():
         text = lambda name: ([x.state for x in sts if isinstance(x, TextSensorState) and x.key == by.get(name)] or [None])[-1]
         flags = []
         async def handle_start(conv_id, f, settings, phrase): flags.append(f); return 0
+        auto_end = True
+        async def handle_stop(abort):
+            stops.append(abort)
+            if abort and auto_end: ev(Ev.VOICE_ASSISTANT_RUN_END)
         async def nothing(*a): pass
         stops = []
-        async def handle_stop(abort): stops.append(abort)
         cli.subscribe_voice_assistant(handle_start=handle_start, handle_stop=handle_stop, handle_audio=nothing)
         await sync(cli)
         await until(lambda: flags == [3])
@@ -97,8 +100,8 @@ async def main():
         await until(lambda: len(flags) >= 6)
         check(flags == [3, 3, 1, 3, 1, 3], f"the button's request ended: the wake word stage again: {flags}")
 
-        # the reply's RUN_END after the next run was asked for (#493): the reply over, a question back, the button.  It
-        # ends nothing, the run asked for stays; that one's own RUN_END ends it, and the wake word stage is asked for again
+        # A late RUN_END (#493) releases the next request. The terminal event of that request resumes wake.
+        auto_end = False
         for how, url, cont, want in (("the reply over", "reply", "0", 3), ("a question back", "reply", "1", 1), ("the button", "slow", "0", 1)):
             n = len(flags); start = played(); stops.clear()
             ev(Ev.VOICE_ASSISTANT_RUN_START); ev(Ev.VOICE_ASSISTANT_WAKE_WORD_END); ev(Ev.VOICE_ASSISTANT_STT_END, {"text": "hello"})
@@ -106,9 +109,12 @@ async def main():
             ev(Ev.VOICE_ASSISTANT_TTS_END, {"url": f"http://127.0.0.1:{HTTP_PORT}/{url}.wav"})
             if how == "the button":
                 await until(lambda: played() - start > 20000); proc.send_signal(signal.SIGUSR2)
-            await until(lambda: len(flags) > n)
-            ev(Ev.VOICE_ASSISTANT_RUN_END); await sync(cli); await asyncio.sleep(0.3)
-            check(flags[n:] == [want] and not stops, f"late RUN_END ({how}): the next run stays: {flags[n:]} {stops}")
+                await until(lambda: stops)
+            else:
+                await until(lambda: played() - start >= 48000)
+            check(len(flags) == n, "no replacement before the old RUN_END")
+            ev(Ev.VOICE_ASSISTANT_RUN_END); await until(lambda: len(flags) > n)
+            check(flags[n:] == [want] and stops == ([True] if how == "the button" else []), f"late RUN_END ({how}): the next run stays: {flags[n:]} {stops}")
             ev(Ev.VOICE_ASSISTANT_RUN_START)
             if want == 3: ev(Ev.VOICE_ASSISTANT_WAKE_WORD_END)
             ev(Ev.VOICE_ASSISTANT_STT_END, {"text": "hello"}); ev(Ev.VOICE_ASSISTANT_RUN_END)
@@ -120,17 +126,19 @@ async def main():
         ev(Ev.VOICE_ASSISTANT_RUN_START); ev(Ev.VOICE_ASSISTANT_WAKE_WORD_END); ev(Ev.VOICE_ASSISTANT_STT_END, {"text": "hello"})
         ev(Ev.VOICE_ASSISTANT_INTENT_END, {"conversation_id": "z", "continue_conversation": "1"}); ev(Ev.VOICE_ASSISTANT_RUN_END)
         await until(lambda: len(flags) > n)
-        proc.send_signal(signal.SIGUSR2); await until(lambda: len(flags) > n + 1)
-        check(flags[n:] == [1, 3] and stops == [True], f"the follow-up cancelled: the wake word stage again: {flags[n:]} {stops}")
+        proc.send_signal(signal.SIGUSR2); await until(lambda: stops)
+        check(flags[n:] == [1] and stops == [True], f"the follow-up cancelled, draining: {flags[n:]} {stops}")
         ev(Ev.VOICE_ASSISTANT_RUN_START); ev(Ev.VOICE_ASSISTANT_STT_START); ev(Ev.VOICE_ASSISTANT_RUN_END)
         await sync(cli); await asyncio.sleep(0.3)
         check(flags[n:] == [1, 3] and stops == [True], f"its late events end nothing: {flags[n:]} {stops}")
-        proc.send_signal(signal.SIGUSR2); await until(lambda: len(flags) > n + 2)       # (listening, the button would cancel)
-        check(flags[n:] == [1, 3, 3] and stops == [True], f"and the Echo is idle, not listening: the button cancels nothing: {flags[n:]} {stops}")
+        auto_end = True
+        proc.send_signal(signal.SIGUSR2); await until(lambda: len(flags) > n + 2)
+        check(flags[n:] == [1, 3, 1] and stops == [True, True], f"the button replaces only the passive wake with ASR: {flags[n:]} {stops}")
+        ev(Ev.VOICE_ASSISTANT_RUN_START); ev(Ev.VOICE_ASSISTANT_RUN_END)
+        await until(lambda: len(flags) > n + 3)
 
-        # the run left had not begun: it sends nothing.  Home Assistant ends the wake word stream itself, much later and with
-        # nothing told, for an announcement that do not disturb drops here: the end is not the left run's, the wake word
-        # stage is asked for again, not a stream to nobody for good; twice, for the count must not make the next one deaf
+        # After the cancellation drains, Home Assistant itself can end the passive wake stream, e.g. for an
+        # announcement dropped by do not disturb. Each such end must restart the wake stage, twice in succession.
         n = len(flags); stops.clear()
         ev(Ev.VOICE_ASSISTANT_RUN_START); ev(Ev.VOICE_ASSISTANT_WAKE_WORD_END); ev(Ev.VOICE_ASSISTANT_STT_END, {"text": "hello"})
         ev(Ev.VOICE_ASSISTANT_INTENT_END, {"conversation_id": "z", "continue_conversation": "1"}); ev(Ev.VOICE_ASSISTANT_RUN_END)

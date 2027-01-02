@@ -5632,7 +5632,22 @@ Run in this order. Each step says what it proves.
       `listening(0)` for the reply, as `-w remote` has it, not tried.  Open: ESPHome (`-D` is Wyoming only).
       2026-12-31: left to the client only while it has the microphone. Home Assistant sends `transcript` before each reply,
       which closes it, so the wake word during an answer was left to a client that heard nothing. Such a reply is now cut
-      as without `-D` (`trigger`; `closed()` in the test). PC only, not on an Echo yet.
+      as without `-D` (`trigger_held`; `closed()` in both Wyoming modes). PC only, not on an Echo yet.
+- [~] Optional Wyoming voice beside ESPHome (2026-12-05, PC). `-Y <ip[/mask]>` keeps ESPHome as the management protocol and
+      serves Wyoming on 16700 to a single IPv4 host, a CIDR/netmask range, or any IPv4 client with `0.0.0.0/0`.
+      After `run-satellite`, voice moves between turns, with the usual wake word and action button.
+      A pending ESPHome announcement or follow-up still has the speaker. Between local-wake Wyoming turns, ESPHome
+      announcements and direct URLs can play without moving the microphone. Remote wake keeps the speaker.
+      Only the voice owner can start a conversation. With `-D`, the microphone stays on through a Wyoming
+      reply and the gain holds while the speaker plays. Pause, link loss or a failed turn discards its reply before
+      another turn or owner can use the speaker. The ESPHome link still manages mute while Wyoming owns voice.
+      A local cut ends duplex replies as in standalone Wyoming (#452), including a clip that starts while
+      the cut drains. Each clip gets `played` before the button's single ASR run. Additional ESPHome state
+      subscribers still see the button and microphone mute during playback.
+      `tests/fake_talk_duplex.py` checks source-address filtering, deferred handover, concurrent audio, ESPHome management
+      and mute, reply failure and recovery, busy port retry, and remote wake across handovers. It runs both Wyoming
+      modes with and without `-D` and checks PCM validation.
+      **(device)** Measure barge-in and residual echo on the Dot 5 with both clients connected.
 - [x] `-D`: the talker's gain held only while the reply is heard (2026-12-26).  `mic_gain.hold` went by `tts_on`, which
       lasts from audio-start to audio-stop, and audio-stop ends the run: a client with several replies in one
       conversation keeps the stream open through all of them, so the hold never ended.  micgain.h's `limit_stays` counts

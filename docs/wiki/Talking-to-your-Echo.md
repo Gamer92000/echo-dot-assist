@@ -133,14 +133,14 @@ before and after them, go as you said them. With Wake sound on On, the tone play
 it was. When you speak in one breath, nothing changes.
 
 With **Requests and wake words in detail** on (System page, **What the log keeps**), the log says `wake: the wake
-word sent too, from 670 ms before its end`, and after a pause `wake word in the request: the pause after it shortened
+word sent too, from -670 ms relative to its end`, and after a pause `wake word in the request: the pause after it shortened
 by 670 ms`.
 
 ### When Home Assistant checks the wake word itself
 
 Nothing to set. From Home Assistant 2026.12, with its next-generation voice preview switched on and a wake word its
 Voice support app can check, Home Assistant asks the Echo for the wake word's audio as well. The Echo then sends the
-request from just before the wake word, as soon as it hears the word, and tells Home Assistant how much of it came
+request with up to 100 ms of available audio before the wake word, as soon as it hears the word, and tells Home Assistant how much of it came
 before the moment it heard it. Home Assistant checks the word, finds where it ends, leaves it out of speech-to-text,
 and gets your command as usual.
 

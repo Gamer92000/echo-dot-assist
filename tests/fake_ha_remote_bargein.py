@@ -57,7 +57,9 @@ async def main():
         text = lambda name: ([x.state for x in sts if isinstance(x, TextSensorState) and x.key == by.get(name)] or [None])[-1]
         flags = []; stops = []; audio = [0]
         async def handle_start(conv_id, f, settings, phrase): flags.append(f); return 0
-        async def handle_stop(abort): stops.append(abort)
+        async def handle_stop(abort):
+            stops.append(abort)
+            if abort: ev(Ev.VOICE_ASSISTANT_RUN_END)
         async def handle_audio(data, data2=b""): audio[0] += len(data)
         cli.subscribe_voice_assistant(handle_start=handle_start, handle_stop=handle_stop, handle_audio=handle_audio)
         await sync(cli)

@@ -139,6 +139,7 @@ async def real_writers(proc, log, lan):
     await asyncio.sleep(1)
     c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
     c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "intent-failed", "message": "Unable to understand\nSENTINEL-E1 what you said"})
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
     await sync(c); await asyncio.sleep(3)              # (the log pump: once a second)
     await c.disconnect()
     text = open(log, errors="replace").read()

@@ -14,7 +14,9 @@ from arbecho import ARB, BCAST, Echo, HA, check, until, start, run
 
 key = os.urandom(32)
 a, b = Echo("Echo Kitchen", 16981, 500, net=(2, key)), Echo("Echo Hall", 16982, 900, net=(2, key))
-for e in (a, b): e.env["HASSMIC_ARB_RIVALS"] = "0"     # the hall never hears it here: waited for all the same (the full window)
+for e in (a, b):
+    e.env["HASSMIC_ARB_RIVALS"] = "0"     # the hall never hears it here: waited for all the same (the full window)
+    e.end_aborted_run = True
 HOLD = 6.5                                          # ringstop.c HOLD_MS
 
 

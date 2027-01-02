@@ -126,7 +126,11 @@ async def main():
         # an import with auto before the level: auto all the same
         open(os.path.join(state, "preset"), "w").write("clock_display=on\nclock_auto_brightness=on\nclock_brightness=20\n")
         proc = start()
-        check(await until(lambda: conf().get("clock_brightness") == "20") and conf().get("clock_auto_brightness") == "on", "a preset naming auto before the level: auto on, the level kept")
+        # The level is saved before auto. Read both from one snapshot after the import finishes.
+        applied = await until(lambda: os.path.exists(os.path.join(state, "preset.applied")))
+        saved = conf()
+        check(applied and saved.get("clock_brightness") == "20" and saved.get("clock_auto_brightness") == "on",
+              "a preset naming auto before the level: auto on, the level kept")
         # an export names the level only where it is what shows: setting it on another Echo would end the auto there
         wait_port(WEB); b = Browser(WEB); check(b.login_with_button(proc), "the page: logged in")
         exported = lambda: {l.split("=")[0]: l.split("=")[1] for l in b.call("GET", "/api/export")[2].decode().splitlines() if l.startswith("clock_")}

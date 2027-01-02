@@ -152,10 +152,12 @@ async def main():
         check(ok, f"Home Assistant refused the word: the clip says rejected ({clips(page)['clips'][0]})")
         va.started.clear(); c = await one_more(e, page); await asyncio.wait_for(va.started.wait(), 5)
         cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "stt-no-text-recognized", "message": "No text recognized"})
+        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
         ok = await until(lambda: clips(page)["clips"][0]["outcome"] == "no_speech")
         check(ok, f"nothing said after it: no_speech ({clips(page)['clips'][0]})")
         before = [(x["id"], x["outcome"]) for x in clips(page)["clips"]]
         cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "stt-no-text-recognized", "message": "No text recognized"})
+        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
         await sync(cli); await asyncio.sleep(0.5)
         check([(x["id"], x["outcome"]) for x in clips(page)["clips"]] == before, "an outcome only once: the next one changes nothing")
         # a request that went on: its clip keeps no outcome; the next wake word keeps no clip (switched off), and what
@@ -167,6 +169,7 @@ async def main():
         page.set(wake_clips="off"); va.started.clear()
         e.proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(va.started.wait(), 5)
         cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "stt-no-text-recognized", "message": "No text recognized"})
+        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
         await sync(cli); await asyncio.sleep(0.5)
         top = clips(page)["clips"][0]
         check(ok_clip and top["id"] == ok_clip["id"] and top["outcome"] == "detected",
@@ -177,6 +180,7 @@ async def main():
         va.started.clear(); first = await one_more(e, page); await asyncio.wait_for(va.started.wait(), 5)
         second = await one_more(e, page)
         cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "stt-no-text-recognized", "message": "No text recognized"})
+        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
         ok = await until(lambda: {x["id"]: x["outcome"] for x in clips(page)["clips"]}.get(first and first["id"]) == "no_speech")
         got = {x["id"]: x["outcome"] for x in clips(page)["clips"]}
         check(ok and first and second and got.get(second["id"]) == "detected",

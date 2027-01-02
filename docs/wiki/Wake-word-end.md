@@ -135,7 +135,7 @@ with the wake word in front it heard 334 of 335 commands under 0.6 s in a test.
 
 The Echo still handles what it handles itself: "Alexa, stop" as a transcript still stops a ringing timer or music,
 and "Alexa" with nothing after it still ends quietly. With **Requests and wake words in detail** on, the log says
-`wake: the wake word sent too, from 670 ms before its end (the command from ...)`.
+`wake: the wake word sent too, from -670 ms relative to its end (the command from ...)`.
 
 **A pause after the wake word.** Home Assistant's speech detector hears the wake word as the start of your command,
 and from then on it ends the request after 0.7 seconds of quiet. "Alexa", a breath of a second, "wie spät ist es"

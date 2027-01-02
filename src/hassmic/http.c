@@ -194,7 +194,7 @@ static void came(struct run *x, long long n) { tick_to(x, tls_now_ms()); x->tick
 static int clocks(struct run *x)
 {
     long long now = tls_now_ms();
-    if (x->r->stop && *x->r->stop) { snprintf(x->err, x->cap, "cancelled"); x->why = HTTP_CANCELLED; return -1; }
+    if (x->r->stop && atomic_load(x->r->stop)) { snprintf(x->err, x->cap, "cancelled"); x->why = HTTP_CANCELLED; return -1; }
     if (x->deadline && now >= x->deadline) { snprintf(x->err, x->cap, "no answer within %d s", x->r->total_s); return -1; }
     int low = x->r->low_s > 64 ? 64 : x->r->low_s;
     if (low > 0 && x->up && now - x->start >= low * 1000LL) {
@@ -237,6 +237,7 @@ static int conn_open(struct run *x, const struct url *u, struct conn *c)
     c->fd = -1; c->t = NULL; c->off = c->have = 0; c->eof = 0;
     if (hl > 6 && !strcasecmp(u->host + hl - 6, ".local")) {    /* homeassistant.local: mDNS first */
         unsigned a = mdns_resolve4(u->host);
+        if (clocks(x)) return -1;
         if (a) { sin.sin_family = AF_INET; sin.sin_port = htons((unsigned short)atoi(u->port)); sin.sin_addr.s_addr = a;
                  fd = connect_first(x, &(struct addrinfo){ .ai_family = AF_INET, .ai_addr = (struct sockaddr *)&sin, .ai_addrlen = sizeof sin }, tried, sizeof tried); }
         if (fd < 0 && x->why == HTTP_CANCELLED) return -1;
@@ -244,6 +245,7 @@ static int conn_open(struct run *x, const struct url *u, struct conn *c)
     if (fd < 0) {                       /* (also a ".local" nobody answered for: some DNS servers serve it) */
         hints.ai_socktype = SOCK_STREAM;
         int g = getaddrinfo(u->host, u->port, &hints, &ai);
+        if (clocks(x)) { if (ai) freeaddrinfo(ai); return -1; }
         if (g) {                        /* a ".local" mDNS found and that refused: its failure first (DNS rarely knows one) */
             if (tried[0]) snprintf(x->err, x->cap, "%s:%s: %s; DNS: %s", u->host, u->port, tried, gai_strerror(g));
             else snprintf(x->err, x->cap, "cannot resolve %s: %s", u->host, gai_strerror(g));
@@ -265,7 +267,7 @@ static int conn_open(struct run *x, const struct url *u, struct conn *c)
         if (x->deadline && x->deadline < until) until = x->deadline;
         char e[300];
         if (!(c->t = tls_open(fd, u->host, x->r->verify || x->r->media_local, x->ca, until, x->r->stop, e, sizeof e))) {
-            if (x->r->stop && *x->r->stop) x->why = HTTP_CANCELLED;
+            if (x->r->stop && atomic_load(x->r->stop)) x->why = HTTP_CANCELLED;
             snprintf(x->err, x->cap, "%s", e);
             close(fd); c->fd = -1; return -1;
         }

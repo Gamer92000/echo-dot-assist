@@ -118,10 +118,10 @@ uint64_t wake_fed(void) { return 0; }
 static int h_changed, h_marked = -2, h_core = -2;
 static int h_heard, h_fault;            /* h_fault: the core's wake path faults (a test of the crash mark) */
 void core_wake_plugin_changed(const char *id) { (void)id; h_changed++; h_marked = handling; h_core = in_core; if (h_fault == 2) raise(SIGSEGV); }
-__attribute__((unused)) static void h_wake_cb(int slot, const char *word, uint64_t begin, uint64_t end)
+__attribute__((unused)) static void h_wake_cb(int slot, const char *word, uint64_t begin, uint64_t end, const struct wake_afe *afe)
 {
     /* what the core does with them: positions on the stream's clock, a word of the slot's */
-    if (slot < 0 || slot >= WAKE_SLOTS || begin >= end || !word[0]) abort();
+    if (slot < 0 || slot >= WAKE_SLOTS || begin >= end || !word[0] || afe) abort();
     h_heard++; h_marked = handling; h_core = in_core;
     if (h_fault == 1) raise(SIGSEGV);
 }

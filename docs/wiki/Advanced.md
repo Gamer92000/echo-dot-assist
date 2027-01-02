@@ -1,11 +1,12 @@
 # Advanced
 
-For when you are at home with `adb` and a shell: the Echo's configuration file, adb over Wi-Fi, and Wyoming in place
-of ESPHome. Nothing here is needed for everyday use; the [settings page](Settings-page.md) has everything else.
+For when you are at home with `adb` and a shell: the Echo's configuration file, adb over Wi-Fi, and using Wyoming for voice
+while Home Assistant manages the Echo over ESPHome. Nothing here is needed for everyday use; the [settings page](Settings-page.md) has everything else.
 
 - [hassmic.conf](#hassmicconf)
 - [adb over Wi-Fi](#adb-over-wi-fi)
 - [ESPHome or Wyoming](#esphome-or-wyoming)
+- [ESPHome with a Wyoming voice client](#esphome-with-a-wyoming-voice-client)
 - [Echo Dot 5 development](#echo-dot-5-development)
 - [When something goes wrong](#when-something-goes-wrong)
 
@@ -49,9 +50,11 @@ Options for `ARGS`, several separated by spaces (`ARGS="-E -L"`):
 |---|---|
 | `-W 0` | No settings page (port 28931). |
 | `-m <pryon.manifest>` | The wake word model to start with (the path of an Amazon model's `pryon.manifest`), until one is picked in Home Assistant. |
-| `-w remote` | The wake word is heard by Home Assistant, not by the Echo: the Echo streams the microphone to it all the time. The same as the engine "Home Assistant" on the settings page, which then cannot change the engine. |
+| `-w remote` | The wake word is heard by Home Assistant, not by the Echo: the Echo streams the microphone to it all the time. Wyoming inherits this choice unless you set `-y`. This fixes the primary wake mode in the configuration file. |
+| `-y local` / `-y remote` | Select where Wyoming detects the wake word. `local` uses the Echo’s engine. With `remote`, the Echo streams the microphone to the Wyoming client for detection. |
 | `-E` | None of the Echo's own sounds: the wake sound, and the tones of the action button, the microphones, the volume and Bluetooth. Identify and calls still sound. |
-| `-D` | Wyoming only: the microphone keeps streaming while a reply plays, for a realtime agent (such as hermes-talk's Echo surface). The echo canceller keeps the reply out. A wake word during the reply, the Echo's or Home Assistant's (`-w remote`), leaves the reply to that agent while it has the microphone. Once it has closed the microphone (`transcript`, as Home Assistant does before each reply), the Echo's own wake word ends the reply and listens again, as without `-D`. "Stop" after the wake word and the action button end the reply, and the agent is told (`played`): its next reply is heard once it sends a new `audio-start`. |
+| `-D` | Wyoming only. Keep streaming the microphone during replies. While the client has the microphone, it decides when a wake word interrupts playback. After `transcript` closes the microphone, the Echo’s own wake word cuts the reply and starts a new request. |
+| `-Y <ip[/mask]>` | With ESPHome, let one [Wyoming client](#esphome-with-a-wyoming-voice-client) from the specified IPv4 host or network take voice on port 16700. |
 | `-L` | Leave the light ring alone. |
 | `-V` | Leave the volume buttons alone. |
 | `-z 0` | No Sendspin player (Music Assistant). |
@@ -110,12 +113,13 @@ is left.
 ## ESPHome or Wyoming
 
 The Echo talks to Home Assistant as an ESPHome device by default. `PROTO=wyoming` in [hassmic.conf](#hassmicconf)
-makes it a Wyoming satellite instead (port 16700). ESPHome does much more:
+makes it a standalone Wyoming satellite (port 16700). To use both protocols on the same Echo, see
+[ESPHome with a Wyoming voice client](#esphome-with-a-wyoming-voice-client). The table compares the two standalone configurations.
 
 | | ESPHome (default) | Wyoming |
 |---|---|---|
 | Voice, wake word on the Echo or in Home Assistant, interrupting a reply | ✅ | ✅ |
-| Interrupting a reply with Home Assistant's wake word | ✅ | ❌ (the button) |
+| Interrupting a reply with Home Assistant's wake word | ✅ | ❌ (use the action button for turn-based replies) |
 | Buttons, light ring, hardware mute | ✅ | ✅ |
 | Music Assistant (Sendspin) | ✅ | ✅ |
 | Only the nearest Echo answers | ✅ | ❌ |
@@ -128,6 +132,82 @@ makes it a Wyoming satellite instead (port 16700). ESPHome does much more:
 | Encrypted link | ✅ key set by Home Assistant | ❌ plain TCP |
 | Online updates | ✅ | ❌ pushed from your PC only |
 | Settings page, setup from a phone, factory reset | ✅ | ✅ |
+
+### ESPHome with a Wyoming voice client
+
+Keep `PROTO=esphome` in `hassmic.conf`, set `ARGS` to one of the following, then restart the Echo.
+`-Y` requires an IPv4 address, with an optional CIDR prefix length or contiguous dotted-quad netmask.
+
+```sh
+PROTO=esphome
+ARGS="-Y 192.168.1.40 -D"
+# ARGS="-Y 192.168.1.0/24 -D"
+# ARGS="-Y 192.168.1.0/255.255.255.0 -D"
+# ARGS="-Y 0.0.0.0/0 -D"  # any IPv4 client (also 0.0.0.0/0.0.0.0)
+```
+
+An address on its own matches one host. With a prefix or netmask, the address must have zero host bits.
+For example, `192.168.1.0/24` is valid and `192.168.1.40/24` is rejected.
+
+Home Assistant stays on ESPHome. The Wyoming client connects to the Echo on TCP 16700 and sends `run-satellite` when
+ready. Once the current Assist turn or announcement finishes, the wake word and action button start Wyoming turns.
+With remote wake, the Echo streams to the client for wake-word detection as soon as it owns voice.
+
+To keep the Echo's on-device wake engine with ESPHome and let a Wyoming client start capture by itself, leave the
+ESPHome wake engine set to Amazon and configure `ARGS="-Y 192.168.1.40 -D -y remote"`. The client sends
+`run-satellite`, receives `run-pipeline` with `start_stage: wake` and microphone audio, then sends `detection` to
+start a voice turn. The on-device wake engine resumes opening ESPHome turns when Wyoming pauses or disconnects.
+Only the current voice owner receives the mic stream. `-y local` selects on-device detection for Wyoming even
+when ESPHome is set to detect wake words in Home Assistant. With ESPHome management, an on-device wake can take
+part in arbitration with paired Echos. The microWakeWord model page shows and selects the on-device word when
+that engine is in use.
+For standalone `PROTO=wyoming`, an explicit `-y` selects the wake mode of the only voice protocol from `ARGS`.
+With `-y local` you can still switch between installed on-device engines in settings.
+
+With `-D`, the Echo keeps sending 16 kHz mono PCM while it plays the client's response. Leave out `-D` for
+turn-based Wyoming. Send the response as `audio-start`, `audio-chunk` and `audio-stop` events, using 16-bit PCM
+at 8–48 kHz with one or two channels. `played` marks the end of playback and the turn ends unless another request
+already started.
+
+Sending `transcript` ends microphone capture even with `-D`. If your client needs the microphone through playback,
+it should send `audio-start` and withhold `transcript` until capture should end.
+
+**Interrupting duplex playback** works the same with standalone Wyoming and with `-Y -D`.
+
+- A wake word during live capture leaves playback under the client's control. If the client has already
+  sent `transcript`, as Home Assistant does before replying, a locally detected wake word cuts the reply
+  and starts speech recognition again.
+- The action button cuts the open stream and queued clips immediately, even before `audio-stop`.
+  The Echo sends one `played` per interrupted clip, then one `run-pipeline` from `asr` to `tts`
+  with `restart_on_end: false`. Remote wake needs no second wake word. While muted the button
+  silences playback without opening the microphone.
+- A locally recognized “stop” ends playback without requesting a new command.
+
+Clients should retire the interrupted audio producer on `played` even if they have yet to send
+`audio-stop`. The Echo ignores late chunks and stops until the next `audio-start`. Finish sending
+any old audio before starting a new stream, since Wyoming has no clip ID on these messages.
+
+With `-Y`, ESPHome clients subscribed only to states still receive the **Mute** switch state and **Button**
+events during Wyoming playback. The Echo handles the press itself. Clients should avoid triggering a
+second interruption from the Button event.
+
+**Home Assistant announcements and media** can play between Wyoming turns. With `-y local`, the Echo
+accepts announcements and direct media URLs over ESPHome while it waits for the wake word. The wake word
+or action button interrupts playback and starts a Wyoming request. If both clients send audio at once,
+the first keeps the speaker and the Echo declines the overlapping playback. A Wyoming `audio-start`
+sent while ESPHome has the speaker or handover is pending receives an `audio-queue-full` error.
+The client should only wait for `played` on accepted clips.
+
+The Echo declines ESPHome playback during Wyoming capture, processing or playback. With remote wake,
+it reserves the speaker even during mute so capture can resume immediately. To play an announcement
+during remote wake or start an Assist conversation after an announcement, have the Wyoming client
+send `pause-satellite` or disconnect first.
+
+Wyoming carries audio in plaintext and has no authentication. Any reachable host with a matching IPv4 source
+address can connect on TCP 16700 and take voice until it pauses or disconnects. A wider range gives more hosts
+that access, and `0.0.0.0/0` removes the source-IP restriction. Use the Wyoming link on a network you trust.
+The Echo still advertises ESPHome for discovery. If `-Y` is missing its value, hassmic prints usage and exits.
+An invalid value is logged and ignored, so the primary service still starts. See [Security](../SECURITY.md#links).
 
 ### The ESPHome version on the device page
 

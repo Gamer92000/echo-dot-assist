@@ -29,8 +29,8 @@ static int on_data(void *arg, const void *d, size_t n)
     return o->end_after >= 0 && o->n >= o->end_after;
 }
 
-static volatile int stop;
-static void *stopper(void *arg) { usleep((useconds_t)(long)arg * 1000); stop = 1; return NULL; }
+static atomic_int stop;
+static void *stopper(void *arg) { usleep((useconds_t)(long)arg * 1000); atomic_store(&stop, 1); return NULL; }
 
 /* "localhost." is looked up as "localhost": whether the dot resolves without a DNS server is the machine's (systemd-resolved
  * does it, CI's runners do not), and what http.c makes of the name is what is tested (linked with --wrap=getaddrinfo) */

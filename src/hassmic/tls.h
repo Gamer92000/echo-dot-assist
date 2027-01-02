@@ -4,6 +4,7 @@
  * runs on this. */
 #ifndef TLS_H
 #define TLS_H
+#include <stdatomic.h>
 #include <stddef.h>
 #include <sys/types.h>
 
@@ -25,7 +26,7 @@ void tls_ca_free(struct mbedtls_x509_crt *ca);
  * NULL with the reason in ERR on any failure, a certificate's named as such. */
 /* CA: NULL for the system's roots, or a single CA borrowed until tls_free. */
 struct tls *tls_open(int fd, const char *host, int verify, struct mbedtls_x509_crt *ca,
-                     long long deadline_ms, const volatile int *stop, char *err, size_t cap);
+                     long long deadline_ms, const atomic_int *stop, char *err, size_t cap);
 
 /* Up to N bytes; waits TIMEOUT_MS at most (-1: for ever).  >0 bytes, 0 the end (the peer's close_notify, or the
  * connection closed or shut down: shutdown() of the socket by another thread ends a wait here), -1 an error, -2

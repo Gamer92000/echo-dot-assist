@@ -8,7 +8,7 @@ next time on; deleting it (Alexa's again); kept over a restart; refused unsigned
 or given as a preset.  The page's loudness check is
 tests/unit/web_loudness_test.py's."""
 import asyncio, io, json, os, re, signal, struct, subprocess, sys, tempfile, time, urllib.request, wave
-from aioesphomeapi import APIClient, SwitchInfo, SelectInfo
+from aioesphomeapi import APIClient, SelectInfo, SwitchInfo, VoiceAssistantEventType as Ev
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tests"))
@@ -89,8 +89,10 @@ class Echo:
         self.selects = {x.object_id: x for x in ents if isinstance(x, SelectInfo)}       # the wake sound's: Off, On, Automatic
         self.started = asyncio.Event()
         async def start(*a): self.started.set(); return 0
+        async def stop(abort):
+            if abort: c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
         async def nothing(*a): return 0
-        c.subscribe_voice_assistant(handle_start=start, handle_stop=nothing, handle_audio=nothing, handle_announcement_finished=nothing)
+        c.subscribe_voice_assistant(handle_start=start, handle_stop=stop, handle_audio=nothing, handle_announcement_finished=nothing)
         await asyncio.sleep(0.3)
         return c
 

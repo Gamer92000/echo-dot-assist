@@ -11,7 +11,9 @@ from arbecho import Echo, HA, check, until, start, run
 
 key = os.urandom(32)
 a, b = Echo("Echo Kitchen", 16971, 500, net=(2, key)), Echo("Echo Hall", 16972, 900, net=(2, key))
-for e in (a, b): e.env["HASSMIC_ARB_RIVALS"] = "0"     # each hears alone here: the other is waited for all the same
+for e in (a, b):
+    e.env["HASSMIC_ARB_RIVALS"] = "0"     # each hears alone here: the other is waited for all the same
+    e.end_aborted_run = True
 
 
 async def main():
@@ -36,12 +38,17 @@ async def main():
         "stop" drops that run.  Returns what the log said after the stop"""
         await woke(e)
         e.cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_VAD_END, None); await asyncio.sleep(0.5)
-        k = e.text().count("-> listening"); await woke(e)
-        # its "-> listening" in the log before what comes after is taken: the log reader (clock.c) writes it a while
-        # after Home Assistant saw the run start, and it counted as the late STT_START's (CI)
+        k = e.text().count("-> listening")
+        await woke(e)
+        # The log reader can lag the start request. Wait for this run's transition before testing the late event.
         await until(lambda: e.text().count("-> listening") > k, 2)
-        s, n = len(e.stops), len(e.text()); e.stop(); await until(lambda: len(e.stops) > s, 2)
-        e.cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_START, None); await asyncio.sleep(0.5)    # as HA, late
+        e.end_aborted_run = False
+        try:
+            s, n = len(e.stops), len(e.text()); e.stop(); await until(lambda: len(e.stops) > s, 2)
+            e.cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_START, None)   # as HA, late
+            e.end_pipeline(); await asyncio.sleep(0.5)
+        finally:
+            e.end_aborted_run = True
         return s, e.text()[n:]
 
     # Off (the default), as before

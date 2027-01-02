@@ -23,6 +23,7 @@ struct arb_hooks {
 };
 
 int  arb_start(int port, const char *node, const struct arb_hooks *h);           /* node: our ESPHome node name; 0 = running */
+void arb_local_wake(int local);                 /* advertise whether the voice owner can join wake rounds */
 int  arb_running(void);
 int  arb_arbitrate(int set);                    /* take part in rounds (the "arbitration" setting): 0/1, -1 only reads.  The
                                                  * network (keys, beacons: the settings pages' list of Echos) runs either way */

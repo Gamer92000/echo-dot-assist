@@ -38,6 +38,7 @@ async def main(e):
     except asyncio.TimeoutError: pass
     check(started.is_set(), "and the voice assistant's link runs a pipeline")
     c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "x", "message": "end of test pipeline"})
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
     await sync(c)
 
     # A new address (issue #17, netaddr.c): the link over the old one is closed at once, though it held the voice
@@ -67,6 +68,7 @@ async def main(e):
     except asyncio.TimeoutError: pass
     check(started.is_set(), "back over the new address: the voice assistant is this link's, the wake word runs a pipeline")
     c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "x", "message": "end of test pipeline"})
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
     await sync(c)
     if os.path.exists(mreq): os.remove(mreq)
     await asyncio.sleep(6)

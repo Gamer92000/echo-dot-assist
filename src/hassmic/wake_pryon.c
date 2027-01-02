@@ -4,7 +4,6 @@
  * (sound_pryon.c runs the acoustic event decoder beside them the same way). */
 #include "wake.h"
 #include <pthread.h>
-#include <stdatomic.h>
 #include <stdlib.h>
 #include <zlib.h>
 #include <stdio.h>
@@ -17,7 +16,7 @@
 static const char *const model_set[WAKE_SLOTS] = { "hassmic-ms", "hassmic-ms2" };
 static const char *const decoder[WAKE_SLOTS] = { "hassmic-dec", "hassmic-dec2" };
 
-static wake_cb callback;
+static wake_cb callback[WAKE_SLOTS];
 static uint64_t sample_index[WAKE_SLOTS];
 static int opened[WAKE_SLOTS];
 
@@ -53,36 +52,29 @@ static void on_log(int level, const char *tag, const char *msg)
  * in the result's metadata: a header starting "JSON_GZ_AND_FP", a gzip stream with JSON ("audioMetadataDuringDetection":
  * {.."timestamp_before_ww_end":9559,"timestamp_before_ww_start":8823}, "has_audio_lsb_metadata":1), a fingerprint.
  * Stock hands those two numbers back to the front end before it asks for the wake word's energies (main.c). */
-static long afe_start[WAKE_SLOTS], afe_end[WAKE_SLOTS]; static atomic_int afe_known[WAKE_SLOTS];
 /* The same JSON has the keyword's score ("kwClassificationScore":0.439639, beside "kwActiveThreshold", the least it is
  * accepted at), also where the stream has no marks (the PC under qemu, a HAL that drops the lowest bits): main.c
  * weighs a "stop" by it (stopcheck.h).  Written and read on the decoder's own thread, in its result's callback */
 static float kw_score[WAKE_SLOTS]; static int kw_scored[WAKE_SLOTS];
 
-static void read_metadata(int slot, const unsigned char *m, size_t n)
+static int read_metadata(int slot, const unsigned char *m, size_t n, struct wake_afe *afe)
 {
     static char jss[WAKE_SLOTS][1 << 16];          /* each decoder calls back on its own thread */
     char *js = jss[slot]; const size_t cap = sizeof jss[0];
     size_t at = 0; z_stream z; const char *a, *b;
-    atomic_store(&afe_known[slot], 0); kw_scored[slot] = 0;
+    kw_scored[slot] = 0;
     while (m && at + 3 < n && at < 64 && !(m[at] == 0x1f && m[at + 1] == 0x8b && m[at + 2] == 8)) at++;
-    if (!m || at >= 64 || at + 3 >= n) return;
+    if (!m || at >= 64 || at + 3 >= n) return 0;
     memset(&z, 0, sizeof z);
     z.next_in = (Bytef *)(m + at); z.avail_in = n - at; z.next_out = (Bytef *)js; z.avail_out = cap - 1;
-    if (inflateInit2(&z, 16 + MAX_WBITS) != Z_OK) return;
+    if (inflateInit2(&z, 16 + MAX_WBITS) != Z_OK) return 0;
     inflate(&z, Z_FINISH); inflateEnd(&z);
     js[cap - 1 - z.avail_out] = 0;
     if ((a = strstr(js, "\"kwClassificationScore\":"))) { kw_score[slot] = strtof(strchr(a, ':') + 1, NULL); kw_scored[slot] = 1; }
     if (!strstr(js, "\"has_audio_lsb_metadata\":1") || !(a = strstr(js, "\"timestamp_before_ww_start\":"))
-        || !(b = strstr(js, "\"timestamp_before_ww_end\":"))) return;
-    afe_start[slot] = atol(strchr(a, ':') + 1); afe_end[slot] = atol(strchr(b, ':') + 1);
-    atomic_store(&afe_known[slot], 1);
-}
-
-static int pryon_afe_times(int slot, long *start, long *end)
-{
-    if (!atomic_load(&afe_known[slot])) return 0;
-    *start = afe_start[slot]; *end = afe_end[slot];
+        || !(b = strstr(js, "\"timestamp_before_ww_end\":"))) return 0;
+    afe->start = atol(strchr(a, ':') + 1);
+    afe->end = atol(strchr(b, ':') + 1);
     return 1;
 }
 
@@ -101,16 +93,18 @@ static void on_result(const char *decoderId, PryonEnumeratedResult *r)
     LOGT(LOG_REQUESTS, "wake: %s type=%d samples %llu-%llu (fed %llu%s)\n", r->keyword ? r->keyword : "?", r->detectionType,
             (unsigned long long)r->beginSampleIndex, (unsigned long long)r->endSampleIndex, (unsigned long long)sample_index[slot],
             slot ? ", second wake word" : "");
-    if (r->detectionType == PRYON_DETECTION_TYPE_ACCEPT) read_metadata(slot, r->metadata, r->metadataSize);
-    else kw_scored[slot] = 0;
-    if (r->detectionType == PRYON_DETECTION_TYPE_ACCEPT && r->keyword) callback(slot, r->keyword, r->beginSampleIndex, r->endSampleIndex);
+    if (r->detectionType == PRYON_DETECTION_TYPE_ACCEPT && r->keyword) {
+        struct wake_afe afe;
+        int known = read_metadata(slot, r->metadata, r->metadataSize, &afe);
+        callback[slot](slot, r->keyword, r->beginSampleIndex, r->endSampleIndex, known ? &afe : NULL);
+    }
     else if (r->detectionType == PRYON_DETECTION_TYPE_NEAR_MISS && r->keyword) wake_near_miss(slot, r->keyword, r->endSampleIndex);
 }
 
 static int pryon_open(int slot, const char *manifest, wake_cb cb)
 {
     PryonMultichannelAudioFormat fmt;
-    callback = cb; sample_index[slot] = wake_fed();
+    callback[slot] = cb; sample_index[slot] = wake_fed();
     PryonApi_SetLoggingCallback(on_log);
     PryonApi_SetEnumeratedResultCallback(on_result);
     if (PryonModelSet_New(model_set[slot], manifest, "")) return -1;
@@ -150,7 +144,6 @@ static void restart_decoder(int slot)               /* capture thread */
     if (!was) {
         pthread_mutex_lock(&props_lock); opened[slot] = 0; pthread_mutex_unlock(&props_lock);    /* no hints meanwhile */
         PryonDecoder_Delete(decoder[slot]);
-        atomic_store(&afe_known[slot], 0);          /* after: its last result cannot set it again */
     }
     PryonDecoder_NewPryonMultichannelAudioFormat_Default(&fmt);
     dead[slot] = !!PryonDecoder_NewSpotterAudioDecoder(decoder[slot], model_set[slot], "pryon", fmt, "{}");
@@ -186,7 +179,6 @@ static void pryon_property(const char *name, int value)
 static void pryon_close(int slot)
 {
     pthread_mutex_lock(&props_lock); opened[slot] = 0; pthread_mutex_unlock(&props_lock);     /* no hints to a decoder that is gone */
-    atomic_store(&afe_known[slot], 0);
     if (!dead[slot]) PryonDecoder_Delete(decoder[slot]);
     dead[slot] = 0;
     PryonModelSet_Delete(model_set[slot]);
@@ -198,4 +190,4 @@ const char *wake_attributes(void) { return PryonApi_GetAttributes(); }
  * and without it, it drops what the decoder has heard.  There is no gap at a run's end, the engine hears on through
  * the reply (barge-in): a wake word begun before the reply's last sound was lost with it (issue #218).  The models
  * leave their awake state, where they report STOP, by themselves (op.cfg.json: 175 frames after the wake word). */
-const struct wake_engine wake_vendor = { pryon_open, pryon_feed, NULL, pryon_property, pryon_close, pryon_afe_times, pryon_score };
+const struct wake_engine wake_vendor = { pryon_open, pryon_feed, NULL, pryon_property, pryon_close, pryon_score };
