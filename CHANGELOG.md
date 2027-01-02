@@ -2,6 +2,14 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2027-01-02 — Music sent while the Echo listens waits its turn
+
+- **Media Home Assistant sent while the Echo was listening ended the request** (issues #510, #519). An alarm that
+  replays its chime as soon as the media player goes quiet, or an automation that resumes music right after the wake
+  word, sent `play_media` into the open request: the Echo went idle, stopped listening and the request was lost. Now
+  the music waits and plays when the request is over. Announcements, replies and media sent while the Echo is thinking
+  work as before. Tried on the PC only.
+
 ## 2027-01-01 — An Echo that lost the Wi-Fi tries again by itself
 
 - **An Echo Dot 5 that lost its Wi-Fi stayed away for almost a day, until it was unplugged.** It kept its old network

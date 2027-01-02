@@ -665,6 +665,33 @@ async def main(e):
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "x", "message": "end of test pipeline"})
     await sync(cli)
 
+    # play_media while the Echo listens waits for the request to end instead of ending it (issues #510, #519): an alarm
+    # chime replayed the moment the wake word cut the last one, or a resume automation's ~40 ms after the wake word,
+    # killed the request.  The request stays open and its audio streams; the media plays once the run is over
+    before = os.path.getsize(play); started.clear(); stopped.clear(); mic.clear()
+    proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
+    await until(lambda: len(mic) > 16000)
+    cli.media_player_command(mp[0].key, media_url=http + "/a.wav"); await sync(cli)
+    await asyncio.sleep(0.6)
+    check(not stopped and os.path.getsize(play) == before and len(mic) > 16000,
+          f"play_media while listening: the request goes on, the media waits (stops {stopped}, {os.path.getsize(play) - before} bytes played, {len(mic)} bytes streamed)")
+    check("media: waits for the request to end" in e.log(), "the log says the media waits")
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_VAD_END, None)
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+    await until(lambda: os.path.getsize(play) - before == 48000, 5)
+    check(os.path.getsize(play) - before == 48000, f"the request over, the media plays: {os.path.getsize(play) - before} bytes")
+    # the media player's stop while it still waits: dropped, and the request still open keeps listening
+    before = os.path.getsize(play); started.clear(); stopped.clear(); mic.clear()
+    proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
+    await until(lambda: len(mic) > 16000)
+    cli.media_player_command(mp[0].key, media_url=http + "/a.wav")
+    cli.media_player_command(mp[0].key, command=MediaPlayerCommand.STOP); await sync(cli)
+    await asyncio.sleep(0.4)
+    check(not stopped and os.path.getsize(play) == before, f"a waiting media stopped: nothing played, the request goes on (stops {stopped}, {os.path.getsize(play) - before} bytes)")
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "x", "message": "end of test pipeline"})
+    await sync(cli)
+
     dnd = by.get("do_not_disturb")
     check(isinstance(dnd, SwitchInfo), "do not disturb switch listed")
     cli.switch_command(dnd.key, True); await until(lambda: last(dnd.key, SwitchState) is True and conf().get("do_not_disturb") == "on")

@@ -8740,3 +8740,21 @@ setting that is there at 4-7 % of the looks, the new one at none.
       or a saved name.
 - [ ] Voice profiles with a released plugin: Speaker ID 0.4.0, the newest listed, has no `enroll_N`.
 - [ ] Not tried on an Echo.
+
+## Media sent while the Echo listens waits (issues #510, #519, 2027-01-02)
+
+- [x] Root cause (both reports): `media_start` called `core_pipeline_finish()` on any `play_media` or announcement that
+      arrived in LISTENING or THINKING. An alarm integration (`ha-alarm-clocks`) replays its chime the moment the media
+      player leaves PLAYING, and a resume automation calls `play_media` right after idle: the wake word cut the media,
+      the replay arrived ~40 ms later in LISTENING and killed the run (`listening -> idle`, `media: WAV`, then no
+      request audio, Home Assistant left listening). Reproduced on the PC: wake word during `play_media`, replay on the
+      state change, log shows `state: listening -> idle` and the request's mic stream stops.
+- [x] A `play_media` (music, not `announce`, not a reply) that arrives in LISTENING is held in `media_pending`
+      (`proto_esphome.c`): the request goes on and streams, the job starts from `tick` once the Echo is IDLE and
+      `media_busy` is free (the reply's fetch still takes the slot first), newest wins, dropped on `media_stop` or a
+      link lost. THINKING, announcements and replies end a run as before (the `busy` test in `fake_ha_esphome.py`
+      depends on it: media preempting a thinking run, the reply retried at `TTS_END`). Log: `media: waits for the
+      request to end`.
+- [x] `tests/fake_ha_esphome.py`: `play_media` during LISTENING leaves the run open, audio streaming, 0 bytes played,
+      then plays after `RUN_END`; a waiting media stopped plays nothing and the run stays open.
+- [ ] On an Echo: not tried.
