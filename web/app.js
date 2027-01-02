@@ -237,7 +237,7 @@ const LAYOUT = {
 // help: what it does, in the user's terms.  ha: also in Home Assistant (true), or for features the entities it adds.
 // icon: features.  parent: shown inside that feature's card while it is on.  tag: an extra badge.
 const HELP = {
-  mic_level: { help: 'How loud your voice reaches speech-to-text. The Echo adjusts its gain to hold speech at this level. Raise it if quiet commands get misheard or cut off; lower it if loud speech comes out distorted. Default −26 dBFS.' },
+  mic_level: { ha: true, help: 'How loud your voice reaches speech-to-text. The Echo adjusts its gain to hold speech at this level. Raise it if quiet commands get misheard or cut off; lower it if loud speech comes out distorted. Default −26 dBFS.' },
   noise_reduction: { help: 'Takes steady background noise (fans, traffic, the dishwasher) out of what speech-to-text hears, by up to 6, 9 or 12 dB. The wake word always gets the untouched sound. Try it if commands fail in a noisy room.' },
   wake_sound: { ha: true, help: 'A tone when the Echo starts listening. Automatic plays it only when you pause after the wake word: go straight on and there is no tone, so none of its echo reaches speech-to-text; wait, and it comes about a second after the word while the Echo listens on. Speak very quietly and it may play over you, but nothing is cut off. The action button and follow-up questions keep their tone. Off keeps the sound you chose: on again, yours or Alexa\'s plays as before. Automatic is what a new Echo starts with.' },
   sound_touch: { help: 'The tone when the action button starts listening. Off keeps the sound you chose.' },

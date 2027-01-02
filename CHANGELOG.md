@@ -2,6 +2,12 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2027-01-02 — Mic level in Home Assistant
+
+- **The mic level is a slider in Home Assistant again** (issue #455). The number entity "Mic level" shows how loud your
+  speech reaches the voice assistant, −35 to −15 dBFS (default −26), and can be changed from a dashboard as on the
+  settings page. It was removed from Home Assistant in 2026-10 and left on the settings page only.
+
 ## 2027-01-01 — An Echo that lost the Wi-Fi tries again by itself
 
 - **An Echo Dot 5 that lost its Wi-Fi stayed away for almost a day, until it was unplugged.** It kept its old network

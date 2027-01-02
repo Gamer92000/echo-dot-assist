@@ -47,9 +47,11 @@ async def main(e):
     states = []
     cli.subscribe_states(states.append)
     by = {e.object_id: e for e in entities}
+    ml = by.get("mic_level")
     check("noise_suppression_level" not in by and "auto_gain" not in by and "mic_volume_multiplier" not in by
-          and "mic_level" not in by and "noise_reduction" not in by
-          and isinstance(by.get("mute"), SwitchInfo) and isinstance(by.get("wake_sound"), SelectInfo), "settings entities listed: the lean set")
+          and "noise_reduction" not in by and isinstance(ml, NumberInfo)
+          and (ml.min_value, ml.max_value, ml.step, ml.unit_of_measurement) == (-35, -15, 1, "dBFS")
+          and isinstance(by.get("mute"), SwitchInfo) and isinstance(by.get("wake_sound"), SelectInfo), "settings entities listed: the lean set and mic level")
     ps = {x["name"]: x for x in page.state()["settings"]}
     check((ps["mic_level"]["min"], ps["mic_level"]["max"]) == (-35, -15) and ps["noise_reduction"]["choices"] == ["off", "low", "medium", "high"],
           "mic level and noise reduction on the settings page")
@@ -58,6 +60,17 @@ async def main(e):
     check("soc_temperature" not in by and "cpu_usage" not in by and page.state()["diag"]["cpu"] is not None,
           "diagnostics on the settings page, not in Home Assistant")
     check(pv("mic_level") == -26, f"mic level at its default after a settings file from before it: {pv('mic_level')}")
+    last = lambda k, t: ([x.state for x in states if isinstance(x, t) and x.key == k] or [None])[-1]
+    cli.number_command(ml.key, -20)
+    await until(lambda: last(ml.key, NumberState) == -20 and pv("mic_level") == -20 and conf().get("mic_level") == "-20")
+    check(last(ml.key, NumberState) == -20 and pv("mic_level") == -20 and conf().get("mic_level") == "-20",
+          "mic level set from Home Assistant, shown there and saved")
+    cli.number_command(ml.key, -50)
+    await until(lambda: last(ml.key, NumberState) == -35 and conf().get("mic_level") == "-35")
+    check(last(ml.key, NumberState) == -35 and conf().get("mic_level") == "-35", "mic level clamped to -35 dBFS")
+    cli.number_command(ml.key, -26)
+    await until(lambda: last(ml.key, NumberState) == -26 and conf().get("mic_level") == "-26")
+    check(last(ml.key, NumberState) == -26 and conf().get("mic_level") == "-26", "mic level back at -26 dBFS")
     eqs = [by.get(k) for k in ("equalizer_bass", "equalizer_mid", "equalizer_treble")]
     await until(lambda: any(isinstance(x, NumberState) and x.key == eqs[0].key for x in states))
     check(all(isinstance(e, NumberInfo) and e.min_value == -6 and e.max_value == 6 and e.step == 1 and e.unit_of_measurement == "dB" for e in eqs)
@@ -74,14 +87,15 @@ async def main(e):
           "LED brightness entities listed, the light sensor off by default (no illuminance)")
     check(not any(k in by for k in ("adaptive_brightness", "screen_brightness", "adaptive_brightness_adjustment"))
           and "screen_brightness" not in {x["name"] for x in page.state()["settings"]}, "no screen brightness on a model without a screen")
-    last = lambda k, t: ([x.state for x in states if isinstance(x, t) and x.key == k] or [None])[-1]
     await until(lambda: last(lbright.key, NumberState) is not None)
     check(last(lauto.key, SwitchState) is True and last(lbright.key, NumberState) == 80,
           f"auto brightness on as in stock: auto {last(lauto.key, SwitchState)}, level {last(lbright.key, NumberState)}")
     page.set(mic_level=-20)
+    await until(lambda: last(ml.key, NumberState) == -20)
     cli.select_command(by["wake_sound"].key, "Off")
     await until(lambda: last(by["wake_sound"].key, SelectState) == "Off" and pv("mic_level") == -20)
-    check(pv("mic_level") == -20 and any(isinstance(x, SelectState) and x.key == by["wake_sound"].key and x.state == "Off" for x in states),
+    check(pv("mic_level") == -20 and last(ml.key, NumberState) == -20
+          and any(isinstance(x, SelectState) and x.key == by["wake_sound"].key and x.state == "Off" for x in states),
           "setting commands reflected in state (page and Home Assistant)")
     cli.select_command(by["wake_sound"].key, "On"); await until(lambda: last(by["wake_sound"].key, SelectState) == "On")
     got = [x.state for x in states if isinstance(x, TextSensorState) and x.key == tok.key]
