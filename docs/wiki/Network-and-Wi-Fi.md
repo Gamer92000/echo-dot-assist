@@ -191,6 +191,15 @@ Home Assistant is restarting or away.
 While Home Assistant stays away it looks again after 10, 20 and 40 minutes, then every hour. The log says what it
 did, in lines that start with `netwatch: no Home Assistant for a while`.
 
+### Off the Wi-Fi until it is restarted
+
+An Echo that loses its Wi-Fi joins again by itself as soon as it can. If it has not after a minute, the Echo Dots, the
+Echo 2 and the Echo 4 start Amazon's Wi-Fi service again to help. The log then says
+`netwatch: off the network for 60 s, its address kept (wpa_state ...)`, or `netwatch: no address for 60 s`.
+
+If it still stays away with the router in reach, unplug it for 10 seconds, and please report it with these lines of the
+log: it is kept across the restart.
+
 ### adb over Wi-Fi does not connect
 
 See [adb over Wi-Fi](Advanced.md#adb-over-wi-fi).

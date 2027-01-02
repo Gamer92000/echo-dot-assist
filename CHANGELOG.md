@@ -2,6 +2,14 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2027-01-01 — An Echo that lost the Wi-Fi tries again by itself
+
+- **An Echo Dot 5 that lost its Wi-Fi stayed away for almost a day, until it was unplugged.** It kept its old network
+  address, took that for a working connection and did nothing. Now the Echo Dots, the Echo 2 and the Echo 4 also look at
+  the connection itself: after a minute without one they start Amazon's Wi-Fi service again, as they already did when the
+  address was gone, and the log says so. Tried on that Echo with its Wi-Fi cut off on purpose, in two ways: back after
+  about a minute. What made it lose the Wi-Fi the first time is not known, so neither is whether this always helps.
+
 ## 2026-12-31 — A page for each installed plugin
 
 - **Choose a plugin on the Plugins page to open its settings, files and actions.** You can also use the arrow

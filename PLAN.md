@@ -3818,6 +3818,41 @@ Run in this order. Each step says what it proves.
       Assistant off, the Echo joined the Wi-Fi again up to once an hour. Checked between two network namespaces. Open
       (device): the stuck state itself on our side, a rejoin seen ending it in this build, and `otatool arp` on an
       Echo, behind such a router.
+- [~] A lost link whose address stayed (2027-01-01, a user's Dot 5 on 2026.12.27.014509, a network with several access
+      points, 2.4 and 5 GHz under one name): off the network for 23.5 h, until it was unplugged.
+      boot.log: `improv: no network for a while` after 10 min (net_online: no carrier), mDNS announced again every 30 min,
+      not one netwatch line. Both tries to join over Improv in that time ended `not on ... after 30 s (notfound)`, then
+      `not back on the previous network either`, and wifi.sh said `from  (<its old address>)`: no SSID, the address still
+      there (`dhcpcd -K`). The access point tried logged no frame of it; a PC joined there with the same name and
+      password at the same time. After the restart it joined at once, and the same switch took 6 s. So netwatch took the
+      address for a link: `miss` stayed 0, wifisvc was never started; psk_only had nothing to cut back, roam_look and
+      hass_link leave a link that is not `COMPLETED` alone. Now `link_lost` (block `linklost`): with an address,
+      six looks in a row without `wpa_state=COMPLETED` start wifisvc as no address does, and say the state; wifisvc is
+      stopped only once the link is up, no longer on the address alone. Where wpa_supplicant does not answer, the
+      interface's carrier tells. Not under wifi.sh's lock, `WIFI_SERVICE` models only. `make unit-linklost` (netwatch
+      itself, look by look; bash for mksh). On the same Dot 5 (2027-01-01, this main.sh's change on 2026.12.27.014509,
+      bound over the installed file; times from the access point's log and boot.log):
+
+      | Version | Link taken away by | State | wifisvc started | Back on the access point |
+      |---|---|---|---|---|
+      | before | `wpa_cli disconnect` | DISCONNECTED | no, nothing logged | not in 150 s, then by hand |
+      | this | `wpa_cli disconnect` | DISCONNECTED | after 55 s | 5 s later |
+      | this | `ifconfig wlan0 down` | INTERFACE_DISABLED | by the sixth look | 6 s later |
+
+      wifisvc was stopped 16 s after its start both times, the link being up, and nothing fired in the 25 min after.
+
+      A second run on it the same day, with the carrier asked as well:
+
+      | Done to it | What acted | Result |
+      |---|---|---|
+      | `wpa_cli` silent (a stub bound over it), wifisvc started, the link there | carrier 1 | wifisvc stopped 18 s after its start, still no answer |
+      | `wpa_cli disconnect` | psk_only, 32 s later (wifisvc had just rewritten the entry) | back 36 s after it, before link_lost's turn |
+      | `ifconfig wlan0 down` | link_lost at the sixth look (INTERFACE_DISABLED) | back 6 s after wifisvc's start, wifisvc stopped 16 s after it |
+
+      Nothing fired in the 13 min after. Not tried on a device: no answer and no carrier together (the unit test only). Open
+      (device): why wpa_supplicant or the driver found no network any more in the report (the state was not logged), and
+      whether wifisvc's start ends that one too; if not, the next step would be a restart of wpa_supplicant or of the
+      Echo.
 - [~] IPv6 address stored as host after a reboot (2026-12-18, GitHub issue #386; Dot 5 x2, Dot 3, Show 8 2nd gen on a
       network with a SLAAC ULA): every model's stock `avahi-daemon.conf` (avahi 0.6.31, all eleven alike) has
       `use-ipv6=yes`; captures of the reporter's: avahi announced `_esphomelib` with the ULA as the only routable
