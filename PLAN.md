@@ -1614,6 +1614,10 @@ Run in this order. Each step says what it proves.
       `device-logs/denoise/`). CPU: 11 ms per second of audio on the PC, 2755 ms for 15.1 s on the Echo (18 % of one
       A35 core, only while a pipeline runs). Binary +41 kB. `tests/unit/micdenoise_test.c`, switch and stream in
       `fake_ha_esphome.py`. Not done: what STT makes of it (the reason to have it), a listening test
+      Its output stays float until the gain has been applied (2027-01-02, PR #522), rounded to 16 bits once, not twice.
+      Measured on the PC (espeak speech at -50 / -57 / -62 dBFS over white noise at -67, caps of 6 and 12 dB): the old
+      output differs from the new by -79 / -72 / -68 dBFS, with speech at -30 and the pauses' noise at -41 to -57 dBFS,
+      so 22 dB or more under that noise: precision, nothing to hear. Not tried on an Echo
 - [~] Wake word in the request (2026-10-28, setting `wake_word_in_request`, off by default; asked for with #66/#72): the
       replay from 100 ms ahead of the keyword's begin (`replay_whole`: the pipeline's `from` is the last detection's
       `kw_end`; `kw_begin` from Pryon's beginSampleIndex, mww's end - 1 s, the PC's SIGUSR1 0.6 s back). Pryon's begin
