@@ -453,7 +453,7 @@ static void key_load(void)
 
 static void print_mdns_to(FILE *f)
 {
-    char ss[512] = "";
+    char ss[1024] = "";          /* the note in it, XML escaped: up to 6 x NOTE_MAX.  Cut inside, the whole file is no XML */
     if (core_sendspin_port) sendspin_mdns(core_sendspin_port, ss, sizeof ss);
     fprintf(f, "<?xml version=\"1.0\" standalone='no'?>\n<!DOCTYPE service-group SYSTEM \"avahi-service.dtd\">\n"
             "<service-group>\n  <name>%s</name>\n  <service><type>_esphomelib._tcp</type><port>%d</port>\n"
@@ -469,28 +469,31 @@ static void print_mdns(void) { key_load(); print_mdns_to(stdout); }
 
 #define MDNS_FILE "/data/misc/avahi/services/hassmic.service"
 /* The service file main.sh wrote at boot names the encryption state: rewrite it when that changes, or whether the
- * Zigbee coordinator's port is open (avahi notices).  -1: it could not be written */
+ * Zigbee coordinator's port is open, or the owner's note (avahi notices).  -1: it could not be written.
+ * One writer at a time, what it says read under the lock: whoever changed something writes after the change, so the
+ * last file in place has every change in it, whichever thread wrote it.  Taken with core_lock held (key_set) or not:
+ * nothing under it takes core_lock */
 static int mdns_refresh(void)
 {
-    const char *path = getenv("HASSMIC_MDNS_FILE"); struct statefile s;
+    static pthread_mutex_t mdns_lk = PTHREAD_MUTEX_INITIALIZER;
+    const char *path = getenv("HASSMIC_MDNS_FILE"); struct statefile s; int rc = -1;
     if (!path) path = MDNS_FILE;
     if (access(path, F_OK)) return 0;
-    if (statefile_open(&s, path, 0644)) { fprintf(stderr, "encryption: cannot update %s\n", path); return -1; }
-    fchmod(fileno(s.f), 0644);                      /* avahi reads it: past hassmic's umask */
-    print_mdns_to(s.f);
-    if (statefile_commit(&s)) { fprintf(stderr, "encryption: cannot update %s\n", path); return -1; }
-    return 0;
-}
-int esphome_mdns_refresh(void)        /* any thread: the owner's note changed the Sendspin name */
-{
-    /* as esphome_mdns_check: a key set or cleared meanwhile wrote the file too, and ours may have landed over it */
-    int k;
-    pthread_mutex_lock(&core_lock); if (!key_read) key_load(); k = have_key; pthread_mutex_unlock(&core_lock);
-    for (;;) {
-        int rc = mdns_refresh(), was = k;
-        pthread_mutex_lock(&core_lock); k = have_key; pthread_mutex_unlock(&core_lock);
-        if (rc || k == was) return rc;
+    pthread_mutex_lock(&mdns_lk);
+    if (!statefile_open(&s, path, 0644)) {
+        fchmod(fileno(s.f), 0644);                  /* avahi reads it: past hassmic's umask */
+        print_mdns_to(s.f);
+        rc = statefile_commit(&s) ? -1 : 0;
     }
+    pthread_mutex_unlock(&mdns_lk);
+    if (rc) fprintf(stderr, "mDNS: cannot update %s\n", path);
+    return rc;
+}
+int esphome_mdns_refresh(void)          /* no lock held: see core.h */
+{
+    /* before the first client nobody has read the key yet, and the file would say the Echo has none */
+    pthread_mutex_lock(&core_lock); if (!key_read) key_load(); pthread_mutex_unlock(&core_lock);
+    return mdns_refresh();
 }
 
 /* no lock held (radio.c's thread): see core.h */
@@ -503,15 +506,7 @@ int esphome_mdns_check(void)
     if (n <= 0) return 0;                           /* being written */
     b[n] = 0;
     if (!strstr(b, "_zigbee-coordinator._tcp") == !*radio_mdns_service()) return 0;
-    /* before the first client nobody has read the key yet, and the file would say the Echo has none */
-    pthread_mutex_lock(&core_lock); if (!key_read) key_load(); int k = have_key; pthread_mutex_unlock(&core_lock);
-    /* written without the lock (the flash): a key set or cleared meanwhile wrote the file too, and ours may have landed
-     * over it with the state of before */
-    for (;;) {
-        int rc = mdns_refresh(), was = k;
-        pthread_mutex_lock(&core_lock); k = have_key; pthread_mutex_unlock(&core_lock);
-        if (rc || k == was) return rc;
-    }
+    return esphome_mdns_refresh();
 }
 
 /* lock held.  k: base64 as Home Assistant sends it; empty clears.  Returns 1 on success. */

@@ -1472,19 +1472,20 @@ static int signed_ok(const struct req *r, int persist)
 
 /* ---------------------------------------------------------------- API */
 
-/* The note as it is kept: one line (control characters as spaces), trimmed, at most NOTE_MAX bytes, without a
- * character left unfinished at its end, whether the limit split it or the body ended inside it (the page cuts too,
- * but anything may post) */
+/* The note as it is kept: one line (control characters as spaces), trimmed, at most NOTE_MAX bytes of whole
+ * characters.  Bytes that are no UTF-8 are left out (the page sends none, but anything may post), and U+FFFE and
+ * U+FFFF, which XML forbids: it goes into avahi's service file, where one of them costs every service in it, Home
+ * Assistant's too, and into Sendspin's JSON */
 static void note_clean(char *out, const char *s, size_t len)
 {
-    size_t i = 0, n = 0, k;
-    while (i < len && (s[i] == ' ' || (unsigned char)s[i] < 0x20)) i++;
-    for (; i < len && n < NOTE_MAX; i++) { unsigned char c = (unsigned char)s[i]; out[n++] = (char)(c < 0x20 || c == 0x7f ? ' ' : c); }
-    for (k = n; k && ((unsigned char)out[k - 1] & 0xc0) == 0x80; k--) ;       /* back to the last character's lead byte */
-    if (k && (unsigned char)out[k - 1] >= 0xc0) {
-        unsigned char lead = (unsigned char)out[k - 1];
-        size_t need = lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : 2;
-        if (n - (k - 1) < need) n = k - 1;
+    size_t n = 0, k;
+    for (size_t i = 0; i < len; i += k) {
+        unsigned char c = (unsigned char)s[i];
+        if (!(k = ps_utf8_char(s + i, len - i))) { k = 1; continue; }
+        if (k == 3 && (!memcmp(s + i, "\xEF\xBF\xBE", 3) || !memcmp(s + i, "\xEF\xBF\xBF", 3))) continue;
+        if (n + k > NOTE_MAX) break;
+        if (c <= ' ' || c == 0x7f) { if (n) out[n++] = ' '; }
+        else { memcpy(out + n, s + i, k); n += k; }
     }
     while (n && out[n - 1] == ' ') n--;
     out[n] = 0;

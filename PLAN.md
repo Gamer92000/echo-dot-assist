@@ -8740,3 +8740,16 @@ setting that is there at 4-7 % of the looks, the new one at none.
       or a saved name.
 - [ ] Voice profiles with a released plugin: Speaker ID 0.4.0, the newest listed, has no `enroll_N`.
 - [ ] Not tried on an Echo.
+
+## The note as the Sendspin player's name (issue #514, PR #524, 2027-01-02)
+
+- [x] `web_sendspin_name`: the note, else the fixed name, in `client/hello` and the `_sendspin._tcp` TXT record; no
+      setting of its own (the note is in the unsigned hello already).  ESPHome's and Drop In's names stay.
+- [x] A change reaches a connected server by `client/goodbye restart`, after which it dials back.  Each session keeps the
+      name its hello carried (`hello_name`, `name_check`): one between its hello and the activate, or pairing, is asked
+      again once that is over.
+- [x] The service file is one for every service, so the note must not break it.  Escaped it takes up to 480 bytes: with a
+      512 byte buffer 70 quotes cut the XML inside a tag.  Bytes that are no UTF-8 are left out of a note
+      (`note_clean`).  One writer of the file at a time (`mdns_refresh`).
+- [x] `tests/fake_ma_sendspin.py` `note_name` against aiosendspin 9.1.1, 10.2.1 and 14.0.0; `tests/fake_web.py`.
+- [ ] Not tried on an Echo with Music Assistant; how long music pauses when the note changes while it plays is not measured.
