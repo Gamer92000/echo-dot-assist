@@ -2661,6 +2661,11 @@ Run in this order. Each step says what it proves.
       is from strings; the Echo Dot 4 with a cable is not on the network); a plug out on the Dot 3 and the Show 5; the Echo
       4's jack as line in (stock PuffinApp set that mode through AudioManager setAuxMode; nobody does here, so it
       stays line out).
+- [ ] Force built-in speaker (issue #473, 2027-01-02): setting `force_speaker` (Sound, off by default, page only) for an
+      Echo whose jack detector reports a plug with the jack empty. `main.sh` bind-mounts a file saying `0` over the two
+      sysfs jack files the stock mixer reads (`h2w/state` and `accdet_plugged`), at firewall start and each netwatch
+      round; restarts the mixer if it is on AUX, up to three times; unmounts and restarts the mixer when switched off.
+      Applies only on models with Amazon's mixer (`board.audio_mixer`) and a jack (`jack_present()`). Not tried on an Echo.
 - [x] Wi-Fi signal sensor (2026-12-07, PR #284 by Mongey; `wifirssi.c`): the station's level from `/proc/net/wireless`
       (wireless extensions, anyone may read it) as Home Assistant's "Wi-Fi signal" (dBm, signal strength, diagnostic
       as ESPHome's own wifi_signal), setting `wifi_signal` (Features, off by default: a new entity nobody asked for

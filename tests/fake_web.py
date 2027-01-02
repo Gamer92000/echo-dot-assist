@@ -81,8 +81,10 @@ async def main():
                HASSMIC_CLOCK_SYNCED="0",                                            # stamps: seconds since boot (clock.c)
                HASSMIC_FAKE_SPEAKER_GAIN=os.path.join(state, "speaker-gain"),       # an Echo Dot 2's codec control (spkgain.c)
                HASSMIC_FAKE_ADAPTIVE_COLOUR=os.path.join(state, "adaptive-colour"), # root's confirmed Binder readback
+               HASSMIC_FAKE_JACK=os.path.join(state, "jack"),                       # a plug in the 3.5 mm jack (jack.c)
                HASSMIC_LOGIN_MS="60000:300")        # browsers log in right after another's press here: others kept back 0.3 s, not 30 (one_wait has the rule)
     with open(os.path.join(state, "speaker-gain"), "w") as f: f.write("6\n")          # stock: what the HAL's speaker path sets
+    with open(os.path.join(state, "jack"), "w") as f: f.write("0\n")                  # no plug in the jack
     log = os.path.join(state, "log")
     proc = subprocess.Popen([f"{ROOT}/build/hassmic-host", "-P", "esphome", "-p", str(PORT), "-n", "Echo Web", "-L", "-z", "0", "-o", "0",
                              "-a", "16973", "-W", str(WEB)], env=env, stderr=open(log, "w"))
@@ -225,7 +227,7 @@ async def main():
         ha, by, states = await ha_connect()
         page_only = {"mic_level", "noise_reduction", "sound_detection", "debug_access_adb", "join_arbitration_network", "online_updates",
                      "bluetooth_announcements", "bluetooth_announcement_language", "soc_temperature", "cpu_usage", "wifi_motion_detection",
-                     "speaker_gain", "screen_adaptive_colour"}
+                     "speaker_gain", "force_speaker", "screen_adaptive_colour"}
         check(not page_only & set(by) and {"wake_sound", "mute", "do_not_disturb", "firmware", "equalizer_bass", "led_brightness"} <= set(by),
               f"Home Assistant lists the lean set only: {sorted(set(by))}")
         check("sound" in by and "last_request_whispered" in by and "arbitration_peers" in by and "arbitration_key" in by,
@@ -280,6 +282,17 @@ async def main():
 
         # the speaker gain (spkgain.c): dB over stock on the page; put back whenever the HAL writes stock, else left alone
         spk = os.path.join(state, "speaker-gain"); ctl = lambda: open(spk).read().strip()
+        # force_speaker (issue #473): page only, off by default, not exported, saved in state/config; root's script
+        # reads it there (tests/unit/forcespeaker_test.py)
+        fs = next((x for x in b.state()["settings"] if x["name"] == "force_speaker"), {})
+        check(fs.get("group") == "Sound" and fs.get("label") == "Force built-in speaker" and fs.get("value") == 0
+              and not fs.get("export") and not fs.get("feature"), f"force built-in speaker on the page: off, page only, not exported: {fs}")
+        r = b.set(force_speaker="on")
+        check(r.get("applied") == 1 and cfg().get("force_speaker") == "on", f"force built-in speaker switched on, saved: {r}")
+        check("force_speaker=" not in b.call("GET", "/api/export")[2].decode(), "force built-in speaker not in an export")
+        r = b.set(force_speaker="off")
+        check(r.get("applied") == 1 and cfg().get("force_speaker") == "off", f"force built-in speaker switched off: {r}")
+
         g = next((x for x in b.state()["settings"] if x["name"] == "speaker_gain"), {})
         check(g.get("group") == "Sound" and g.get("value") == 0 and (g.get("min"), g.get("max")) == (0, 12) and not g.get("export")
               and ctl() == "6", f"speaker gain on the page: +0 dB, up to +12, not exported; the control left at stock: {g}")

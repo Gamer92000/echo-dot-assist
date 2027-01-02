@@ -8,6 +8,7 @@ const struct board board = {
     .product = "Echo Dot 3 (hassmic)",
     .default_name = "Echo Dot 3",
     .codename = "donut",
+    .audio_mixer = 1,
 
     .keypad = "/dev/input/event3",                                  /* gpio-keys: action, volume */
     .privacy_state = "/sys/devices/platform/gpio-privacy/state",

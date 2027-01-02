@@ -33,7 +33,7 @@ esac
 STUBS = r'''
 D=$T; WIFI=$T/wifi; WLAN=wlan0; WPA_SOCKETS=/nonexistent; WIFI_SERVICE=${SVC-wifisvc}; ANDROID=
 for f in reach_check rotate_log clock_set tz_set fwcheck kmod wifi_awake dhcp_nudge psk_only roam_look hass_link \
-    android_tell ledc_watch alexa_back avahi_start; do eval "$f() { :; }"; done
+    android_tell ledc_watch alexa_back avahi_start force_speaker; do eval "$f() { :; }"; done
 take() { return 1; }
 start() { echo "start $1"; echo running > $T/svc; }
 stop() { echo "stop $1"; echo stopped > $T/svc; }

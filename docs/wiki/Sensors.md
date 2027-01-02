@@ -192,6 +192,8 @@ while none is. For automations, such as moving the music to another speaker when
 - **It only reports.** The Echo's own audio system decides where the sound goes: with a plug in, the Echo plays
   through the jack, not its speaker, as it did before this project (seen on the Echo 4 and the Echo Dot 3), whether
   this is on or off.
+- A stuck jack detector can be overridden with **Sound › Force built-in speaker**
+  ([Music and volume](Music-and-volume.md#force-the-built-in-speaker)).
 - Unknown while the feature is off. ESPHome only.
 
 ## Light sensor

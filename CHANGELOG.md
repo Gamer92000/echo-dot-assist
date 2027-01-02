@@ -2,6 +2,14 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2027-01-02 — Force the built-in speaker when the jack detector is stuck
+
+- **New setting "Force built-in speaker"** (Sound, off by default, settings page only): for an Echo whose 3.5 mm jack
+  detector reports a cable with the jack empty, which sends all audio to AUX and mutes the built-in speaker (issue
+  #473). While on, Amazon's audio mixer is shown an empty jack and unmutes the speaker. AUX never plays while it is
+  on, and switching the setting restarts the mixer, so sound and microphone drop out for a few seconds. Not shown on
+  models without a jack or without Amazon's mixer.
+
 ## 2027-01-01 — An Echo that lost the Wi-Fi tries again by itself
 
 - **An Echo Dot 5 that lost its Wi-Fi stayed away for almost a day, until it was unplugged.** It kept its old network

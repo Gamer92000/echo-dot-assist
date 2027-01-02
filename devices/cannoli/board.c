@@ -7,6 +7,7 @@ const struct board board = {
     .product = "Echo Dot 5 (hassmic)",
     .default_name = "Echo Dot 5",
     .codename = "cannoli",
+    .audio_mixer = 1,
     /* DTB gpio-keys: KEY_HELP=138, VOLUMEUP=115, VOLUMEDOWN=114.
      * Resolve names, not event numbers: runtime probe order is unknown. */
     .keypad = "name:gpio-keys",

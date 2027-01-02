@@ -9,6 +9,7 @@ const struct board board = {
     .product = "Echo 4 (hassmic)",
     .default_name = "Echo 4",
     .codename = "laser",
+    .audio_mixer = 1,
 
     /* gpio-keys: KEY_VOLUMEDOWN, KEY_VOLUMEUP, KEY_HELP (the action button), as cannoli's.
      * Resolve names, not event numbers: runtime probe order is unknown. */
