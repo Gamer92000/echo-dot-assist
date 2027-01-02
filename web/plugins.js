@@ -60,10 +60,16 @@ async function plgLook(pressed, word) {
 }
 
 async function plgDo(what, fn) {
+  // (its button is disabled meanwhile, which drops the keyboard's focus: given back unless it went elsewhere,
+  // and never to another plugin's button of the same name)
+  const a = document.activeElement, k = a && a.dataset.k, box = [plgBox, plgDetail].find((b) => b && b.contains(a)), on = plgSelected;
   plgBusy = what; renderPlugins(true);
   try { await fn(); } catch (e) { toast(errText(e)); }
   plgBusy = '';
-  await getPlugins().catch(() => {}); await load().catch(() => {});
+  await getPlugins().catch(() => {});
+  const back = k && box && on === plgSelected && document.activeElement === document.body && [...box.querySelectorAll('[data-k]')].find((x) => x.dataset.k === k);
+  if (back) back.focus({ preventScroll: true });
+  await load().catch(() => {});
 }
 
 // The Plugins page: the switch, then the plugins installed here (each card says when the index has a newer version
@@ -362,7 +368,7 @@ function plgSecret(p, s) {
 function plgControl(p, s) {
   const id = `plg-${p.id}-${s.name}`;
   if (s.type === 'bool') {
-    const i = h('input', { type: 'checkbox', id, role: 'switch', checked: s.value === '1', onchange: () => plgSet(p, s, i.checked ? '1' : '0') });
+    const i = h('input', { type: 'checkbox', id, role: 'switch', 'data-k': 'set ' + s.name, checked: s.value === '1', onchange: () => plgSet(p, s, i.checked ? '1' : '0') });
     return h('label', { class: 'switch' }, i, h('span'));
   }
   if (s.type === 'select') return h('select', { id, onchange: (e) => plgSet(p, s, e.target.value) }, s.options.map((o) => h('option', { value: o, selected: o === s.value }, o)));
@@ -518,7 +524,7 @@ function plgUses(p) {
 function plgDevelop(p) {
   // an older launcher (plugrun before version 3) starts every plugin without the flag: shown as not available there
   if (plg && plg.develop_flag === false) return infoRow('Development flag', 'Not available: this Echo\'s plugin launcher is an older one, which starts plugins without it', null);
-  const i = h('input', { type: 'checkbox', role: 'switch', 'aria-label': 'Development flag', checked: !!p.develop, onchange: () => plgDo(i.checked ? 'Starting again with the flag…' : 'Starting again without it…', () => echo.call('POST', `/api/plugins/${p.id}/develop`, i.checked ? 'on' : 'off')) });
+  const i = h('input', { type: 'checkbox', role: 'switch', 'data-k': 'develop', 'aria-label': 'Development flag', checked: !!p.develop, onchange: () => plgDo(i.checked ? 'Starting again with the flag…' : 'Starting again without it…', () => echo.call('POST', `/api/plugins/${p.id}/develop`, i.checked ? 'on' : 'off')) });
   return infoRow('Development flag', p.develop ? 'On: a system call the sandbox refuses stops the plugin' : 'Off',
     'For whoever writes plugins. With it on, a system call the sandbox does not allow stops the plugin at once (SIGSYS), and the log names the call (the SDK\'s client writes it), instead of answering "not permitted" and leaving the plugin to cope. It allows nothing more. The plugin starts again for it.',
     h('label', { class: 'switch' }, i, h('span')));
@@ -571,14 +577,14 @@ function plgGroups(p) {
 }
 
 function plgAction(p, a, style = '') {
-  return h('button', { class: 'small ' + style, disabled: !!plgBusy || p.state !== 'running',
+  return h('button', { class: 'small ' + style, 'data-k': 'action ' + a.name, disabled: !!plgBusy || p.state !== 'running',
     onclick: () => plgDo('…', () => echo.call('POST', `/api/plugins/${p.id}/action`, a.name)) }, a.label);
 }
 
 function plgVoice(p, { setting, enroll, forget, light }) {
   const input = plgControl(p, setting);
   const value = h('bdi', {}, setting.value || setting.label);
-  const edit = h('button', { class: 'small', 'aria-label': 'Edit ' + setting.label, onclick: () => {
+  const edit = h('button', { class: 'small', 'data-k': 'edit ' + setting.name, 'aria-label': 'Edit ' + setting.label, onclick: () => {
     input.value = setting.value;
     input.classList.remove('hidden'); edit.classList.add('hidden'); value.classList.add('hidden');
     input.focus(); input.select();
@@ -586,15 +592,17 @@ function plgVoice(p, { setting, enroll, forget, light }) {
   input.classList.add('hidden');
   input.setAttribute('aria-label', setting.label);
   input.onkeydown = (e) => {
+    if (e.isComposing || (e.key !== 'Enter' && e.key !== 'Escape')) return;
+    e.preventDefault();                                     // or the same Enter presses Edit, which has the focus next
     if (e.key === 'Escape') input.value = setting.value;
-    if (e.key === 'Enter' || e.key === 'Escape') input.blur();
+    input.blur(); edit.focus();
   };
   input.onblur = () => {
     input.classList.add('hidden'); edit.classList.remove('hidden'); value.classList.remove('hidden');
   };
   return infoRow(h('span', { class: 'plg-voice' }, value, edit, input),
     light ? [light.label, hmrows.text(light)].join(' · ') : setting.label, setting.help || null,
-    [plgAction(p, enroll, 'primary'), plgAction(p, forget, 'danger')]);
+    [plgAction(p, enroll, 'primary'), plgAction(p, forget, 'danger')], null, null, `${p.id} ${setting.name}`);
 }
 
 // ---- a plugin's card: framed and named as not this page's own
@@ -615,18 +623,30 @@ function plgHeader(p, summary) {
   return [
     h('div', { class: 'plg-head' },
       // the version is the Echo's number; what its author calls it is a label beside that, never in its place
-      h('div', {}, h(summary ? 'div' : 'h2', { class: 'plg-name' }, summary ? h('a', { href: hmpluginnav.href(p.id) }, p.name) : p.name, ' ', p.version ? h('span', { class: 'help' }, `version ${p.version}${p.version_name ? ` (${p.version_name})` : ''}`) : null),
+      h('div', {}, h(summary ? 'div' : 'h2', { class: 'plg-name' }, summary ? h('a', { href: hmpluginnav.href(p.id), 'data-k': 'open ' + p.id }, p.name) : p.name, ' ', p.version ? h('span', { class: 'help' }, `version ${p.version}${p.version_name ? ` (${p.version_name})` : ''}`) : null),
         h('div', { class: 'help' }, `Plugin by ${p.author}. Its words below are its author's, not this page's. `, h('span', { class: 'badge' + (p.tier === 'official' ? '' : ' warn'), title: tierHelp }, tier),
           newer ? [' ', h('span', { class: 'badge', title: 'The plugin index has a newer version for this hassmic' }, 'Update')] : null)),
       p.here === false ? null : h('label', { class: 'switch', title: p.enabled ? 'Switch it off' : 'Switch it on' },
-        h('input', { type: 'checkbox', role: 'switch', 'aria-label': p.name, checked: p.enabled, onchange: (e) => plgDo(e.target.checked ? 'Starting…' : 'Stopping…', () => echo.call('POST', `/api/plugins/${p.id}/enable`, e.target.checked ? 'on' : 'off')) }), h('span'))),
+        h('input', { type: 'checkbox', role: 'switch', 'data-k': 'on ' + p.id, 'aria-label': p.name, checked: p.enabled, onchange: (e) => plgDo(e.target.checked ? 'Starting…' : 'Stopping…', () => echo.call('POST', `/api/plugins/${p.id}/enable`, e.target.checked ? 'on' : 'off')) }), h('span'))),
     summary && p.description ? h('p', { class: 'help plg-help' }, p.description) : null,
   ];
 }
 
+// What a summary says beside the switch, which alone would pass for "running" ('' when there is nothing to say: it
+// runs and proposes nothing, or the owner switched it off).  Pure: tests/unit/web_plugin_nav_test.py
+function plgNotice(p) {
+  if (p.withdrawn && !p.anyway) return 'Withdrawn by the plugin index';
+  if (p.newer) return 'Needs a newer hassmic';
+  if (p.here !== false && !p.accepted) return 'Permissions not accepted';
+  // (here false: a manifest this hassmic does not read, which has no switch)
+  if (p.state !== 'running' && (p.enabled || p.here === false || p.state === 'crashed')) return [PLG_STATE[p.state] || p.state, p.detail].filter(Boolean).join(': ');
+  if (p.withdrawn) return 'Withdrawn by the plugin index, run anyway';
+  const found = (p.proposals || [])[0];
+  return found ? `Found ${found.value} for "${found.label}". Open the plugin to use it.` : '';
+}
+
 function plgSummary(p) {
-  const warning = p.withdrawn ? 'Withdrawn by the plugin index' : p.newer ? 'Needs a newer hassmic'
-    : p.state === 'crashed' ? PLG_STATE.crashed : p.here !== false && !p.accepted ? 'Permissions not accepted' : '';
+  const warning = plgNotice(p);
   return h('div', { class: 'card plugin plg-summary' }, plgHeader(p, true),
     warning ? h('p', { class: 'help plg-help plg-why' }, warning) : null);
 }
@@ -687,7 +707,7 @@ function plgCard(p) {
 // Keep a disclosure open across the next status poll, but not when changing plugins.
 function plgFold(title, ...children) {
   const prior = [...plgDetail.querySelectorAll('details[open]')].some((d) => d.dataset.fold === title);
-  return h('details', { class: 'card', 'data-fold': title, open: prior }, h('summary', {}, title), children);
+  return h('details', { class: 'card', 'data-fold': title, open: prior }, h('summary', { 'data-k': 'fold ' + title }, title), children);
 }
 
 // ---- the plugin index (plugin_fetch.c): browsed on a page of its own, one list of rows all alike
@@ -792,7 +812,7 @@ const hmbrowse = (() => {
     },
   };
 })();
-if (typeof module !== 'undefined') module.exports = Object.assign({ hmrows, hmwall, hmpluginnav, plgGroups }, hmbrowse);
+if (typeof module !== 'undefined') module.exports = Object.assign({ hmrows, hmwall, hmpluginnav, plgGroups, plgNotice }, hmbrowse);
 // the plugin index's list of withdrawn plugins this Echo has (plugin_index.c): its date (its serial is the time of
 // its last change) and how long ago the Echo last had word that it is the newest.  The network can keep it away,
 // never change it (docs/SECURITY.md): so its age is shown, and a week without word is a warning
@@ -908,16 +928,19 @@ function buildPluginDetail(el) {
 }
 function selectPlugin(id) {
   plgSelected = id;
-  if (id) { plgDetail.replaceChildren(); expandPlugins(true); renderPluginDetail(); }
+  if (id) { plgDetail.replaceChildren(); expandPlugins(!plg || plg.plugins.length > 0); renderPluginDetail(); }
   else plgDetail.replaceChildren(h('p', { class: 'help' }, 'Choose a plugin on the Plugins page.'));
 }
+const plgPicked = () => (plg && plgSelected && plg.plugins.find((x) => x.id === plgSelected)) || null;
+const plgName = () => (plgPicked() || {}).name || '';         // the tab's title (app.js setTitle)
 function renderPluginDetail() {
   if (!plgSelected) return;
-  const p = plg && plg.plugins.find((x) => x.id === plgSelected);
-  plgDetail.replaceChildren(...[
+  const p = plgPicked();
+  keepFocus(plgDetail, () => plgDetail.replaceChildren(...[
     plgBusy ? h('p', { class: 'help', role: 'status' }, plgBusy) : null,
     p ? plgCard(p) : h('p', { class: 'help' }, plg ? 'This plugin is not installed on this Echo.' : 'Loading…'),
-  ].filter(Boolean));
+  ].filter(Boolean)));
+  setTitle();
 }
 
 function renderPlugins(force) {
@@ -925,7 +948,10 @@ function renderPlugins(force) {
   if (!plgBox || !plg || !plgDetail) return;
   const sig = JSON.stringify(plg) + JSON.stringify(((plgIx || {}).plugins || []).map((x) => [x.id, x.here && x.here.version])) + plgBusy + [...plgOpen].join();
   if (!force && sig === plgSig) return;
-  if (!force && (plgBox.contains(document.activeElement) || plgDetail.contains(document.activeElement)) && /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName)) return;      // not under someone's typing
+  // not under someone's typing.  A switch is no typing: it keeps the focus over a redraw (keepFocus), and holding
+  // the redraws back for it left "Starting…" standing until the focus went elsewhere
+  const at = document.activeElement;
+  if (!force && at && (plgBox.contains(at) || plgDetail.contains(at)) && at.matches('input:not([type=checkbox]), select, textarea')) return;
   plgSig = sig;
   const [sb, sbHelp] = SANDBOX[plg.sandbox] || SANDBOX.none, pick = h('input', { type: 'file', class: 'hidden', accept: '.hmp', onchange: () => { plgInstall(pick.files[0]); pick.value = ''; } });
   const more = moreOf('plg-sandbox', h('p', {}, sbHelp)), updates = plg.plugins.filter(plgNewer).length;
@@ -947,8 +973,8 @@ function renderPlugins(force) {
       h('button', { class: 'small primary', onclick: () => { location.hash = '#/plugins/browse'; } }, 'Browse plugins'),
       h('button', { class: 'small', disabled: !!plgBusy, onclick: () => pick.click() }, 'Install from file…'),
       h('span', { class: 'help' }, plgBusy ? ` ${plgBusy}` : updates ? ` ${plural(updates, 'update')} in the plugin index. Choose a plugin below to update it.` : ' A file: a plugin package (.hmp), from the index\'s page or its author.'))].filter(Boolean));
-  plgBox.replaceChildren(...(plg.plugins.length ? [h('div', { class: 'sub-head plg-installed' }, `Installed on this Echo (${plg.plugins.length})`), ...plg.plugins.map(plgSummary)]
-    : [h('p', { class: 'help plg-help' }, 'No plugin is installed. "Browse plugins" shows what the plugin index has.')]));
+  keepFocus(plgBox, () => plgBox.replaceChildren(...(plg.plugins.length ? [h('div', { class: 'sub-head plg-installed' }, `Installed on this Echo (${plg.plugins.length})`), ...plg.plugins.map(plgSummary)]
+    : [h('p', { class: 'help plg-help' }, 'No plugin is installed. "Browse plugins" shows what the plugin index has.')])));
   renderCopy();
   renderPluginNav();
   renderPluginDetail();

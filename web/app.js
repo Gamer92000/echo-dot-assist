@@ -712,7 +712,9 @@ function showName(d) {
 function setTitle(d = echo && echo.hello) {
   if (!d) return;
   const pg = curPage && pages.find((p) => p.id === curPage), who = d.note || d.name;
-  document.title = pg ? `${pg.title} · ${who}` : `${who} · settings`;
+  // an installed plugin's page by the plugin's name (plugins.js), or every bookmark of one read the same
+  const plugin = curPage === 'plugins/installed' ? plgName() : '';
+  document.title = pg ? `${plugin ? `${plugin} (plugin)` : pg.title} · ${who}` : `${who} · settings`;
 }
 
 function showLogin() { $('login').classList.remove('hidden'); $('app').classList.add('hidden'); }
@@ -3546,9 +3548,10 @@ function modal(title, cls) {
   return m;
 }
 
-// A row of the System cards: what it is (and what it is now), what it does, its buttons; extra (a form, the log) under it all
-function infoRow(title, sub, help, ctl, extra, val) {
-  const more = help ? moreOf('i ' + title, h('p', {}, help)) : null;
+// A row of the System cards: what it is (and what it is now), what it does, its buttons; extra (a form, the log) under it all.
+// key: what its open ⓘ is remembered by, for a title that is an element and not a text
+function infoRow(title, sub, help, ctl, extra, val, key = title) {
+  const more = help ? moreOf('i ' + key, h('p', {}, help)) : null;
   return h('div', { class: 'row info' },
     h('div', { class: 'row-t' }, h('div', { class: 'row-label' }, h('span', {}, title), more ? more.btn : null), val || null, h('p', { class: 'help' }, sub)),
     h('div', { class: 'ctl btns' }, ctl), more ? more.panel : null, extra || null);

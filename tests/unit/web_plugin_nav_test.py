@@ -45,5 +45,25 @@ assert.deepEqual(group({ ...p, settings: [secret] }).settings, [secret]);
 const many = group({ ...p, settings: [name, { ...name, name: 'voice_1_name' }],
                      actions: [...p.actions, { ...enroll, name: 'enroll_1' }, { ...forget, name: 'forget_1' }] });
 assert.deepEqual(many.voices.map(v => v.enroll.name), ['enroll_2', 'enroll_1']);
+// A summary says why a plugin does not run, and nothing for one that runs or was switched off
+const notice = require(process.argv[1]).plgNotice;
+const on = { here: true, accepted: true, enabled: true, state: 'running', detail: '', withdrawn: '', anyway: false, newer: false };
+for (const [change, want] of [
+  [{}, ''], [{ detail: 'says more on its page' }, ''],
+  [{ enabled: false, state: 'stopped', detail: 'stopped' }, ''], [{ enabled: false, state: 'stopping' }, ''],
+  [{ state: 'waiting', detail: '128 MB are taken' }, 'Waits for a place: 128 MB are taken'],
+  [{ state: 'restarting' }, 'Stopped: started again shortly'],
+  [{ state: 'stopped', detail: 'community plugins are off' }, 'Not running: community plugins are off'],
+  [{ state: 'stopped' }, 'Not running'],
+  [{ enabled: false, state: 'crashed' }, 'Switched off after crashing five times'],
+  [{ here: false, accepted: false, enabled: false, state: 'stopped', detail: 'manifest.json: no name' }, 'Not running: manifest.json: no name'],
+  [{ accepted: false, state: 'stopped' }, 'Permissions not accepted'],
+  [{ newer: true, here: false, state: 'stopped' }, 'Needs a newer hassmic'],
+  [{ withdrawn: 'bad', state: 'stopped' }, 'Withdrawn by the plugin index'],
+  [{ proposals: [{ setting: 'host', label: 'Server', value: '192.168.1.20' }] }, 'Found 192.168.1.20 for "Server". Open the plugin to use it.'],
+  [{ proposals: [] }, ''],
+  [{ withdrawn: 'bad', anyway: true }, 'Withdrawn by the plugin index, run anyway'],
+  [{ withdrawn: 'bad', anyway: true, state: 'waiting', detail: 'x' }, 'Waits for a place: x'],
+]) assert.equal(notice({ ...on, ...change }), want);
 console.log('web plugin navigation and cards: passed');
 """, str(root / "web/plugins.js")], check=True)

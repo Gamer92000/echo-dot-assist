@@ -218,7 +218,7 @@ Assistant.
 `esphome.echo_dot_3_5695c4_p9_testmusic_search`, like the Echo's own `drop_in` action.
 
 - An action without arguments can also be a button on the plugin's card.
-- An entity can also be a read-only row on its card, under **What it shows** while the plugin runs and Home
+- An entity can also be a read-only row on its card, under **Activity** while the plugin runs and Home
   Assistant lists it: its label and what it shows now ("Connected", "21.5 °C"). It only shows you what Home Assistant
   is told anyway, so it asks for nothing at install, and an update that adds or takes away such a row needs no press.
 

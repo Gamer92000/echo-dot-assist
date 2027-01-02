@@ -8695,4 +8695,9 @@ setting that is there at 4-7 % of the looks, the new one at none.
 - [x] `make unit-web_plugin_nav` checks links, bookmarks, grouping and fallback. Chrome on the PC
       with simulated plugins at desktop and phone widths: opening a bookmark before the list arrived, the arrow,
       the summary and its switch, Back, focus during a refresh and removal of the selected plugin.
+- [x] Review (2027-01-02), in Firefox with simulated plugins: a summary says why a plugin that is switched on does not
+      run (`plgNotice`; waiting, held back, refused and unreadable ones said nothing), each voice's ⓘ opens alone, the
+      tab has the plugin's name, the keyboard's focus stays over a redraw, and after a switch, an action
+      or a saved name.
+- [ ] Voice profiles with a released plugin: Speaker ID 0.4.0, the newest listed, has no `enroll_N`.
 - [ ] Not tried on an Echo.

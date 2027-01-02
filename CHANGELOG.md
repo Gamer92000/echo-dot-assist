@@ -7,7 +7,9 @@ What changed for people using the Echo, newest first. Details and measurements a
 - **Choose a plugin on the Plugins page to open its settings, files and actions.** You can also use the arrow
   beside **Plugins** in the menu to see the plugins on this Echo and go straight to one. The switch on each
   summary still turns the plugin on or off. Each plugin has separate cards for its controls, readings and files.
-  With Speaker ID, you can rename, enroll or forget each voice in **Voice profiles**.
+  A summary says why a plugin that is switched on does not run.
+- **Voice profiles**: where a plugin lets you name, enroll and forget each voice, the three are together in one row.
+  Speaker ID 0.4.0 has no enrolling, so it keeps its usual rows.
 
 ## 2026-12-31 — `-D`: the wake word ends an answer again
 

@@ -6,7 +6,7 @@ on/off as words, a sensor to its decimals with its unit, a number without a floa
 text as they are, nothing said yet; and which entities the card lists besides (hmrows.listed): not those shown as a
 row, but one Home Assistant does not list ("unlisted": "nokey") always, with its notice.  What is checked here is the
 text hmrows.text returns: markup in a value comes back as the same characters, unescaped and unchanged.  That the page
-then puts it in as a text node (plgRows -> infoRow -> app.js h(), which makes text nodes of strings) is not run here:
+then puts it in as a text node (plgCard -> infoRow -> app.js h(), which makes text nodes of strings) is not run here:
 no test renders the page's DOM.  tests/unit/plugin_broker_test.c has the rows' JSON, tests/fake_plugins_button.py
 the page's call."""
 import json, os, subprocess, sys
