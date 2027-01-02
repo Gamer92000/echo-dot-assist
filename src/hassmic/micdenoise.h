@@ -16,5 +16,7 @@ void micdenoise_reset(float max_db);
 /* 16 kHz mono in, the same out, 12 ms later plus the wait for a full frame: returns the samples written to out, a multiple of MICDENOISE_FRAME that
  * can be 0; out must hold n + MICDENOISE_FRAME.  out == NULL: only listen (to settle on the room before a command). */
 size_t micdenoise_run(const int16_t *in, size_t n, int16_t *out);
+/* Same as micdenoise_run, but keep the samples on the int16 scale without rounding or clipping before the gain. */
+size_t micdenoise_run_f(const int16_t *in, size_t n, float *out);
 float micdenoise_speech(void);          /* RNNoise's speech probability of the last frame, 0..1 */
 #endif

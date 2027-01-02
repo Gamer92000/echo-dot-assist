@@ -109,5 +109,11 @@ int main(void)
     micgain_init(&g, MICGAIN_LEVEL_MIN); micgain_start(&g, -55);     /* another level from the slider */
     run(&g, q1);
     check(fabs(active(out, in, q0 + RATE, q1) - MICGAIN_LEVEL_MIN) < 1.5, "quiet talker at the lowest mic level, dBFS", active(out, in, q0 + RATE, q1));
+
+    const float quiet[] = { 0.4f, -0.4f };
+    micgain_init(&g, -30); micgain_start(&g, -50);  /* +20 dB */
+    g.hold = 1;
+    micgain_run_f(&g, quiet, out, 2);
+    check(out[0] == 4 && out[1] == -4, "quiet samples rounded only after the gain", out[0]);
     return bad;
 }
