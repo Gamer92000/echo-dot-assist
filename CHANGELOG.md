@@ -10,6 +10,21 @@ What changed for people using the Echo, newest first. Details and measurements a
   address was gone, and the log says so. Tried on that Echo with its Wi-Fi cut off on purpose, in two ways: back after
   about a minute. What made it lose the Wi-Fi the first time is not known, so neither is whether this always helps.
 
+## 2026-12-31 — A page for each installed plugin
+
+- **Choose a plugin on the Plugins page to open its settings, files and actions.** You can also use the arrow
+  beside **Plugins** in the menu to see the plugins on this Echo and go straight to one. The switch on each
+  summary still turns the plugin on or off. Each plugin has separate cards for its controls, readings and files.
+  A summary says why a plugin that is switched on does not run.
+- **Voice profiles**: where a plugin lets you name, enroll and forget each voice, the three are together in one row.
+  Speaker ID 0.4.0 has no enrolling, so it keeps its usual rows.
+
+## 2026-12-31 — `-D`: the wake word ends an answer again
+
+- **With `-D` and Home Assistant, the wake word during an answer did nothing** (only "<wake word>, stop" and the button ended
+  it). It now ends the answer and listens, as without `-D`. A client that keeps the microphone open through its reply
+  still cuts the reply itself.
+
 ## 2026-12-31 — A pause after the wake word no longer ends the request
 
 - **"Wake word in the request": you can pause after the wake word** (issue #349). Home Assistant took the wake word for the

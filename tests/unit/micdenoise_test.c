@@ -62,5 +62,17 @@ int main(int argc, char **argv)
 
     micdenoise_reset(12);                 /* warming up on the room (out == NULL) gives nothing back */
     check(micdenoise_run(in, RATE, NULL) == 0, "listening only returns no samples", 0);
+
+    /* A quiet tone whose smallest samples would round to zero before the gain. */
+    static int16_t quiet[RATE];
+    static float fout[RATE + MICDENOISE_FRAME];
+    for (size_t i = 0; i < RATE; i++) quiet[i] = (int16_t)lrint(8.0 * sin(2 * M_PI * 440.0 * i / RATE));
+    micdenoise_reset(6);
+    made = 0;
+    for (size_t i = 0; i < RATE; i += 250) made += micdenoise_run_f(quiet + i, RATE - i < 250 ? RATE - i : 250, fout + made);
+    size_t sub_lsb = 0;
+    for (size_t i = RATE / 2; i < made; i++)
+        if (fabsf(fout[i]) > 1e-4f && fabsf(fout[i]) < 0.5f) sub_lsb++;
+    check(made == RATE && sub_lsb > 0, "float output retains samples that would round to zero", (double)sub_lsb);
     return bad;
 }

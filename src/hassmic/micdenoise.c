@@ -52,7 +52,7 @@ void micdenoise_reset(float max_db)
 
 float micdenoise_speech(void) { return speech; }
 
-static void frame(const int16_t *in, int16_t *out)
+static void frame(const int16_t *in, float *out)
 {
     enum { H = TAPS / UP - 1 };
     float x[H + MICDENOISE_FRAME], a[F48], b[TAPS - 1 + F48];
@@ -75,11 +75,11 @@ static void frame(const int16_t *in, int16_t *out)
     for (int i = 0; i < MICDENOISE_FRAME; i++) {
         float s = 0;
         for (int k = 0; k < TAPS; k++) s += lp[k] * b[UP * i + TAPS - 1 - k];
-        out[i] = s > 32767 ? 32767 : s < -32768 ? -32768 : (int16_t)lrintf(s);
+        out[i] = s;
     }
 }
 
-size_t micdenoise_run(const int16_t *in, size_t n, int16_t *out)
+static size_t run(const int16_t *in, size_t n, float *out, int16_t *pcm)
 {
     size_t made = 0;
     if (!st) micdenoise_reset(12);
@@ -88,8 +88,25 @@ size_t micdenoise_run(const int16_t *in, size_t n, int16_t *out)
         memcpy(pend + npend, in, k * sizeof *in);
         npend += k; in += k; n -= k;
         if (npend < MICDENOISE_FRAME) break;
-        frame(pend, out ? out + made : NULL);
+        if (pcm) {
+            float f[MICDENOISE_FRAME];
+            frame(pend, f);
+            for (int i = 0; i < MICDENOISE_FRAME; i++) {
+                float s = f[i];
+                pcm[made + i] = s > 32767 ? 32767 : s < -32768 ? -32768 : (int16_t)lrintf(s);
+            }
+        } else frame(pend, out ? out + made : NULL);
         made += MICDENOISE_FRAME; npend = 0;
     }
-    return out ? made : 0;
+    return out || pcm ? made : 0;
+}
+
+size_t micdenoise_run_f(const int16_t *in, size_t n, float *out)
+{
+    return run(in, n, out, NULL);
+}
+
+size_t micdenoise_run(const int16_t *in, size_t n, int16_t *out)
+{
+    return run(in, n, NULL, out);
 }

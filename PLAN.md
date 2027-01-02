@@ -1614,6 +1614,10 @@ Run in this order. Each step says what it proves.
       `device-logs/denoise/`). CPU: 11 ms per second of audio on the PC, 2755 ms for 15.1 s on the Echo (18 % of one
       A35 core, only while a pipeline runs). Binary +41 kB. `tests/unit/micdenoise_test.c`, switch and stream in
       `fake_ha_esphome.py`. Not done: what STT makes of it (the reason to have it), a listening test
+      Its output stays float until the gain has been applied (2027-01-02, PR #522), rounded to 16 bits once, not twice.
+      Measured on the PC (espeak speech at -50 / -57 / -62 dBFS over white noise at -67, caps of 6 and 12 dB): the old
+      output differs from the new by -79 / -72 / -68 dBFS, with speech at -30 and the pauses' noise at -41 to -57 dBFS,
+      so 22 dB or more under that noise: precision, nothing to hear. Not tried on an Echo
 - [~] Wake word in the request (2026-10-28, setting `wake_word_in_request`, off by default; asked for with #66/#72): the
       replay from 100 ms ahead of the keyword's begin (`replay_whole`: the pipeline's `from` is the last detection's
       `kw_end`; `kw_begin` from Pryon's beginSampleIndex, mww's end - 1 s, the PC's SIGUSR1 0.6 s back). Pryon's begin
@@ -5626,6 +5630,9 @@ Run in this order. Each step says what it proves.
       ESPHome is ignored with a log line).  The front end's listening flag stays set through the reply (the stream
       never stopped), so its cancellers do not adapt while it plays: what the radar figures above were taken with;
       `listening(0)` for the reply, as `-w remote` has it, not tried.  Open: ESPHome (`-D` is Wyoming only).
+      2026-12-31: left to the client only while it has the microphone. Home Assistant sends `transcript` before each reply,
+      which closes it, so the wake word during an answer was left to a client that heard nothing. Such a reply is now cut
+      as without `-D` (`trigger`; `closed()` in the test). PC only, not on an Echo yet.
 - [x] `-D`: the talker's gain held only while the reply is heard (2026-12-26).  `mic_gain.hold` went by `tts_on`, which
       lasts from audio-start to audio-stop, and audio-stop ends the run: a client with several replies in one
       conversation keeps the stream open through all of them, so the hold never ended.  micgain.h's `limit_stays` counts
@@ -8715,3 +8722,21 @@ setting that is there at 4-7 % of the looks, the new one at none.
       the first start refused, `hm_look` named it, the next one passed it over and its self test passed, 26 s after the
       service's start.
 - [ ] Why the reporter's first process got stuck: open, a log from a clean boot was asked for.
+
+## A page for each installed plugin (2026-12-31)
+
+- [x] The arrow beside Plugins opens the list from this Echo's `/api/plugins`. A link there and the summary on
+      Plugins open `#/plugins/installed/<id>`. A changing sensor leaves the menu in place.
+      Copy plugins and its checks of other Echos stay on the overview.
+- [x] The page uses separate cards for settings, files, actions, readings and permissions. A voice name with both
+      page actions has them beside it. Incomplete groups keep their ordinary rows. The plugin supplies text and
+      values through the same API. Status messages, including enrollment progress, stay in the plugin's words.
+- [x] `make unit-web_plugin_nav` checks links, bookmarks, grouping and fallback. Chrome on the PC
+      with simulated plugins at desktop and phone widths: opening a bookmark before the list arrived, the arrow,
+      the summary and its switch, Back, focus during a refresh and removal of the selected plugin.
+- [x] Review (2027-01-02), in Firefox with simulated plugins: a summary says why a plugin that is switched on does not
+      run (`plgNotice`; waiting, held back, refused and unreadable ones said nothing), each voice's ⓘ opens alone, the
+      tab has the plugin's name, the keyboard's focus stays over a redraw, and after a switch, an action
+      or a saved name.
+- [ ] Voice profiles with a released plugin: Speaker ID 0.4.0, the newest listed, has no `enroll_N`.
+- [ ] Not tried on an Echo.

@@ -7,8 +7,20 @@
 
 let plg = null, plgBox = null, plgTop = null, plgSig = '', plgBusy = '', plgSwitch = null;
 let plgIx = null, plgIxAsked = false;           // what the plugin index lists (/api/plugins/index); a look asked once per page shown
+let plgNav, plgToggle, plgDetail, plgSelected = '';
+// The address names an installed plugin by id. Do not confuse an id like "browse" with the index or a setting.
+const hmpluginnav = {
+  href(id) { return '#/plugins/installed/' + encodeURIComponent(id); },
+  selected(hash) {
+    const m = /^#\/plugins\/installed\/([^/]+)$/.exec(hash);
+    try { return m ? decodeURIComponent(m[1]) : ''; } catch (e) { return ''; }
+  },
+  entries(plugins) {
+    return (plugins || []).map((p) => ({ name: p.name, href: this.href(p.id) }));
+  },
+};
 const plgFind = { q: '', runs: true, tier: '', box: null, list: null, head: null, sig: '' };     // the browse page (#/plugins/browse)
-const plgShown = () => curPage === 'plugins' || curPage === 'plugins/browse';
+const plgShown = () => curPage === 'plugins' || curPage.startsWith('plugins/');
 const plgOpen = new Set();                      // items whose "Tune" is open
 const PLG_PIECE = 200000;                       // web.c takes 256 kB a request
 
@@ -21,7 +33,7 @@ async function getPlugins() {
   // failed counts like one that found the list: its reason and its age are shown, and "Look again" is there.  With
   // plugins off the Plugins page asks nothing of the index.  The Echo holds the hour itself, whatever a page asks:
   // "look" is this page by itself, "again" the owner's press, which may ask every 30 s.
-  const wants = curPage === 'plugins/browse' || (curPage === 'plugins' && settingValue('plugins'));
+  const wants = curPage === 'plugins/browse' || (plgShown() && settingValue('plugins'));
   if (!plgIxAsked && wants && plgIx.state !== 'none' && (plgIx.state === 'never' || plgIx.age > 3600)) plgLook(false);
   renderPlugins();
 }
@@ -48,10 +60,16 @@ async function plgLook(pressed, word) {
 }
 
 async function plgDo(what, fn) {
+  // (its button is disabled meanwhile, which drops the keyboard's focus: given back unless it went elsewhere,
+  // and never to another plugin's button of the same name)
+  const a = document.activeElement, k = a && a.dataset.k, box = [plgBox, plgDetail].find((b) => b && b.contains(a)), on = plgSelected;
   plgBusy = what; renderPlugins(true);
   try { await fn(); } catch (e) { toast(errText(e)); }
   plgBusy = '';
-  await getPlugins().catch(() => {}); await load().catch(() => {});
+  await getPlugins().catch(() => {});
+  const back = k && box && on === plgSelected && document.activeElement === document.body && [...box.querySelectorAll('[data-k]')].find((x) => x.dataset.k === k);
+  if (back) back.focus({ preventScroll: true });
+  await load().catch(() => {});
 }
 
 // The Plugins page: the switch, then the plugins installed here (each card says when the index has a newer version
@@ -350,7 +368,7 @@ function plgSecret(p, s) {
 function plgControl(p, s) {
   const id = `plg-${p.id}-${s.name}`;
   if (s.type === 'bool') {
-    const i = h('input', { type: 'checkbox', id, role: 'switch', checked: s.value === '1', onchange: () => plgSet(p, s, i.checked ? '1' : '0') });
+    const i = h('input', { type: 'checkbox', id, role: 'switch', 'data-k': 'set ' + s.name, checked: s.value === '1', onchange: () => plgSet(p, s, i.checked ? '1' : '0') });
     return h('label', { class: 'switch' }, i, h('span'));
   }
   if (s.type === 'select') return h('select', { id, onchange: (e) => plgSet(p, s, e.target.value) }, s.options.map((o) => h('option', { value: o, selected: o === s.value }, o)));
@@ -496,11 +514,9 @@ function plgUses(p) {
     rows.push(infoRow('Home Assistant\'s commands', 'Not taken yet: Home Assistant has not given this Echo its encryption key',
       'Only Home Assistant\'s own encrypted connection may set this plugin\'s switches, numbers and choices, press its buttons or call its actions: a plugin\'s entity may open a door. Home Assistant gives the Echo its key as it adopts it; until it has, what it sets is refused, and its states still show there.', null));
   // (an entity Home Assistant does not list: its key could not be kept on the flash, plugin.c plugin_json "unlisted").
-  // One the card shows as a row of the plugin's own (plgRows) is not said twice (hmrows.listed)
+  // One the card shows as a row of the plugin's own (plgGroups) is not said twice (hmrows.listed)
   for (const e of hmrows.listed(p)) rows.push(infoRow(`In Home Assistant: ${e.label}`, e.unlisted === 'nokey' ? 'Not listed in Home Assistant yet: this Echo could not write its key down (the log says why)'
     : e.value !== undefined ? String(e.value) : (p.state === 'running' ? 'Nothing said yet' : 'Unavailable while it does not run'), null, null));
-  for (const a of (p.actions || []).filter((x) => x.page)) rows.push(infoRow(a.label, 'One of its actions, which Home Assistant can call too', null,
-    h('button', { class: 'small', disabled: !!plgBusy || p.state !== 'running', onclick: () => plgDo('…', () => echo.call('POST', `/api/plugins/${p.id}/action`, a.name)) }, 'Run')));
   return rows;
 }
 
@@ -508,7 +524,7 @@ function plgUses(p) {
 function plgDevelop(p) {
   // an older launcher (plugrun before version 3) starts every plugin without the flag: shown as not available there
   if (plg && plg.develop_flag === false) return infoRow('Development flag', 'Not available: this Echo\'s plugin launcher is an older one, which starts plugins without it', null);
-  const i = h('input', { type: 'checkbox', role: 'switch', 'aria-label': 'Development flag', checked: !!p.develop, onchange: () => plgDo(i.checked ? 'Starting again with the flag…' : 'Starting again without it…', () => echo.call('POST', `/api/plugins/${p.id}/develop`, i.checked ? 'on' : 'off')) });
+  const i = h('input', { type: 'checkbox', role: 'switch', 'data-k': 'develop', 'aria-label': 'Development flag', checked: !!p.develop, onchange: () => plgDo(i.checked ? 'Starting again with the flag…' : 'Starting again without it…', () => echo.call('POST', `/api/plugins/${p.id}/develop`, i.checked ? 'on' : 'off')) });
   return infoRow('Development flag', p.develop ? 'On: a system call the sandbox refuses stops the plugin' : 'Off',
     'For whoever writes plugins. With it on, a system call the sandbox does not allow stops the plugin at once (SIGSYS), and the log names the call (the SDK\'s client writes it), instead of answering "not permitted" and leaving the plugin to cope. It allows nothing more. The plugin starts again for it.',
     h('label', { class: 'switch' }, i, h('span')));
@@ -541,8 +557,52 @@ const hmrows = (() => {
     },
   };
 })();
-function plgRows(p) {
-  return (p.rows || []).length ? [h('div', { class: 'sub-head' }, 'What it shows'), p.rows.map((r) => infoRow(String(r.label), hmrows.text(r), null, null))] : null;
+// A voice's name, its two buttons and its last-request light belong together. Match the declared
+// controls, never a plugin id, its display text or the contents of a sensor. Keep incomplete groups
+// as ordinary settings, actions and readings. A running plugin need not have all its readings yet.
+function plgGroups(p) {
+  const settings = p.settings.filter((s) => s.type !== 'files'), actions = (p.actions || []).filter((a) => a.page);
+  const rows = p.rows || [], voices = [], used = new Set();
+  for (const setting of settings) {
+    const m = setting.type === 'text' && /^voice_([1-9]\d*)_name$/.exec(setting.name);
+    if (!m) continue;
+    const n = m[1], enroll = actions.find((a) => a.name === 'enroll_' + n), forget = actions.find((a) => a.name === 'forget_' + n);
+    if (!enroll || !forget) continue;
+    const light = rows.find((r) => r.name === 'voice_' + n && r.kind === 'binary_sensor');
+    voices.push({ setting, enroll, forget, light });
+    for (const item of [setting, enroll, forget, light]) used.add(item);
+  }
+  const left = (items) => items.filter((x) => !used.has(x));
+  return { voices, settings: left(settings), actions: left(actions), rows: left(rows), files: p.settings.filter((s) => s.type === 'files') };
+}
+
+function plgAction(p, a, style = '') {
+  return h('button', { class: 'small ' + style, 'data-k': 'action ' + a.name, disabled: !!plgBusy || p.state !== 'running',
+    onclick: () => plgDo('…', () => echo.call('POST', `/api/plugins/${p.id}/action`, a.name)) }, a.label);
+}
+
+function plgVoice(p, { setting, enroll, forget, light }) {
+  const input = plgControl(p, setting);
+  const value = h('bdi', {}, setting.value || setting.label);
+  const edit = h('button', { class: 'small', 'data-k': 'edit ' + setting.name, 'aria-label': 'Edit ' + setting.label, onclick: () => {
+    input.value = setting.value;
+    input.classList.remove('hidden'); edit.classList.add('hidden'); value.classList.add('hidden');
+    input.focus(); input.select();
+  } }, 'Edit');
+  input.classList.add('hidden');
+  input.setAttribute('aria-label', setting.label);
+  input.onkeydown = (e) => {
+    if (e.isComposing || (e.key !== 'Enter' && e.key !== 'Escape')) return;
+    e.preventDefault();                                     // or the same Enter presses Edit, which has the focus next
+    if (e.key === 'Escape') input.value = setting.value;
+    input.blur(); edit.focus();
+  };
+  input.onblur = () => {
+    input.classList.add('hidden'); edit.classList.remove('hidden'); value.classList.remove('hidden');
+  };
+  return infoRow(h('span', { class: 'plg-voice' }, value, edit, input),
+    light ? [light.label, hmrows.text(light)].join(' · ') : setting.label, setting.help || null,
+    [plgAction(p, enroll, 'primary'), plgAction(p, forget, 'danger')], null, null, `${p.id} ${setting.name}`);
 }
 
 // ---- a plugin's card: framed and named as not this page's own
@@ -558,20 +618,47 @@ function plgNewer(p) {
   return x && x.here && x.here.version > p.version ? x.here : null;
 }
 
-function plgCard(p) {
-  const [tier, tierHelp] = TIER[p.tier] || TIER.sideload, engine = settingValue('wake_engine') === `plugin:${p.id}`, newer = plgNewer(p);
-  const rows = p.settings.filter((s) => s.type !== 'files').map((s) => infoRow(s.label, s.type === 'secret' ? (s.set ? 'Set. Never shown again.' : /^synced\b/.test(p.how || '') ? 'Not set here. Secrets are not copied between Echos: set it on this one.' : 'Not set here.') : (s.unit || ''), s.help || null, plgControl(p, s)));
-  return h('div', { class: 'card plugin', id: `plugin-${p.id}` },
+function plgHeader(p, summary) {
+  const [tier, tierHelp] = TIER[p.tier] || TIER.sideload, newer = plgNewer(p);
+  return [
     h('div', { class: 'plg-head' },
       // the version is the Echo's number; what its author calls it is a label beside that, never in its place
-      h('div', {}, h('div', { class: 'plg-name' }, p.name, ' ', p.version ? h('span', { class: 'help' }, `version ${p.version}${p.version_name ? ` (${p.version_name})` : ''}`) : null),
+      h('div', {}, h(summary ? 'div' : 'h2', { class: 'plg-name' }, summary ? h('a', { href: hmpluginnav.href(p.id), 'data-k': 'open ' + p.id }, p.name) : p.name, ' ', p.version ? h('span', { class: 'help' }, `version ${p.version}${p.version_name ? ` (${p.version_name})` : ''}`) : null),
         h('div', { class: 'help' }, `Plugin by ${p.author}. Its words below are its author's, not this page's. `, h('span', { class: 'badge' + (p.tier === 'official' ? '' : ' warn'), title: tierHelp }, tier),
           newer ? [' ', h('span', { class: 'badge', title: 'The plugin index has a newer version for this hassmic' }, 'Update')] : null)),
       p.here === false ? null : h('label', { class: 'switch', title: p.enabled ? 'Switch it off' : 'Switch it on' },
-        h('input', { type: 'checkbox', role: 'switch', checked: p.enabled, onchange: (e) => plgDo(e.target.checked ? 'Starting…' : 'Stopping…', () => echo.call('POST', `/api/plugins/${p.id}/enable`, e.target.checked ? 'on' : 'off')) }), h('span'))),
-    p.description ? h('p', { class: 'help plg-help' }, p.description) : null,
-    plgRows(p),
-    infoRow(PLG_STATE[p.state] || p.state, p.detail || (p.state === 'running' ? `Up to ${p.memory_mb} MB of memory` : ''), null, null),
+        h('input', { type: 'checkbox', role: 'switch', 'data-k': 'on ' + p.id, 'aria-label': p.name, checked: p.enabled, onchange: (e) => plgDo(e.target.checked ? 'Starting…' : 'Stopping…', () => echo.call('POST', `/api/plugins/${p.id}/enable`, e.target.checked ? 'on' : 'off')) }), h('span'))),
+    summary && p.description ? h('p', { class: 'help plg-help' }, p.description) : null,
+  ];
+}
+
+// What a summary says beside the switch, which alone would pass for "running" ('' when there is nothing to say: it
+// runs and proposes nothing, or the owner switched it off).  Pure: tests/unit/web_plugin_nav_test.py
+function plgNotice(p) {
+  if (p.withdrawn && !p.anyway) return 'Withdrawn by the plugin index';
+  if (p.newer) return 'Needs a newer hassmic';
+  if (p.here !== false && !p.accepted) return 'Permissions not accepted';
+  // (here false: a manifest this hassmic does not read, which has no switch)
+  if (p.state !== 'running' && (p.enabled || p.here === false || p.state === 'crashed')) return [PLG_STATE[p.state] || p.state, p.detail].filter(Boolean).join(': ');
+  if (p.withdrawn) return 'Withdrawn by the plugin index, run anyway';
+  const found = (p.proposals || [])[0];
+  return found ? `Found ${found.value} for "${found.label}". Open the plugin to use it.` : '';
+}
+
+function plgSummary(p) {
+  const warning = plgNotice(p);
+  return h('div', { class: 'card plugin plg-summary' }, plgHeader(p, true),
+    warning ? h('p', { class: 'help plg-help plg-why' }, warning) : null);
+}
+
+function plgCard(p) {
+  const engine = settingValue('wake_engine') === `plugin:${p.id}`, newer = plgNewer(p);
+  const groups = plgGroups(p);
+  const rows = groups.settings.map((s) => infoRow(s.label, s.type === 'secret' ? (s.set ? 'Set. Never shown again.' : /^synced\b/.test(p.how || '') ? 'Not set here. Secrets are not copied between Echos: set it on this one.' : 'Not set here.') : (s.unit || ''), s.help || null, plgControl(p, s)));
+  const head = h('div', { class: 'card plg-banner' }, plgHeader(p, false),
+    plgCapList(p.caps.filter((c) => PLG_BOLD.has(c.cap))),
+    h('div', { class: 'plg-state' }, h('b', { class: p.state === 'running' ? 'plg-running' : '' }, PLG_STATE[p.state] || p.state),
+      p.detail || (p.state === 'running' ? `Up to ${p.memory_mb} MB of memory` : '')),
     // withdrawn by the plugin index (5.6): stopped and kept; removing it or running it anyway is the owner's
     p.withdrawn && !p.anyway ? callout('warn', h('p', {}, `The plugin index withdrew this version: ${p.withdrawn}. It is stopped and kept. Remove it, update it when the index has a version it does not withdraw, or run it anyway with the action button.`),
       h('button', { class: 'small danger', disabled: !!plgBusy, onclick: () => plgAnyway(p) }, 'Run it anyway…')) : null,
@@ -582,24 +669,45 @@ function plgCard(p) {
     // (p.wake also stands while a wipe of what it was given as one is due: the capability says what it is)
     p.caps.some((c) => c.cap === 'wake') ? infoRow(engine ? 'This Echo\'s wake word engine' : 'A wake word engine', engine ? (p.listening ? 'Listening for the wake word Home Assistant picked.' : 'Chosen as the engine, and not listening now.')
       : 'Not in use. Choose it on the Wake word page to have it listen.', null, engine ? null : h('a', { class: 'small', href: '#/wake/wake_engine' }, 'Wake word page')) : null,
-    h('div', { class: 'sub-head' }, 'What it may do'),
-    plgCapList(p.caps, p.widens) || h('p', { class: 'help plg-help' }, 'Nothing beyond running and reading its own settings.'),
-    plgUses(p),
-    rows.length ? [h('div', { class: 'sub-head' }, 'Settings'), rows] : null,
-    p.settings.filter((s) => s.type === 'files').map((s) => plgFilesSection(p, s)),
-    p.here === false ? null : plgDevelop(p),
-    h('div', { class: 'card-foot' },
-      // the manifest's address, accepted with the install (its dialog shows it whole): a new tab that gets neither
-      // this page's window nor its address
-      p.source ? h('a', { class: 'small', href: /^https:\/\//.test(p.source) ? p.source : '#', target: '_blank', rel: 'noopener noreferrer', title: p.source }, 'Source and issues') : null,
-      h('span', { class: 'help' }, p.license ? ` Licence: ${p.license} ` : ' '),
-      // the version the index has for this hassmic: fetched by the Echo, checked, then the same dialog as any install
-      // (the button only for what was not accepted before)
-      newer ? h('button', { class: 'small primary', disabled: !!plgBusy, onclick: () => plgFetch(p.id) }, p.here === false ? `Install version ${newer.version_name || newer.version} for this hassmic` : `Update to version ${newer.version_name || newer.version}`) : null,
-      h('button', { class: 'small danger', onclick: async () => {
-        if (!(await ask({ title: `Remove ${p.name}?`, ok: 'Remove', danger: true, body: `The plugin goes, with its settings and the files you gave it.${engine ? ' It is this Echo\'s wake word engine: Amazon\'s wake word listens until it is installed again or you choose another engine.' : ''}` }))) return;
-        plgDo('Removing…', () => echo.call('POST', `/api/plugins/${p.id}/remove`, 'remove'));
-      } }, 'Remove')));
+  );
+  const foot = h('div', { class: 'card-foot' },
+    // the manifest's address, accepted with the install (its dialog shows it whole): a new tab that gets neither
+    // this page's window nor its address
+    p.source ? h('a', { class: 'small', href: /^https:\/\//.test(p.source) ? p.source : '#', target: '_blank', rel: 'noopener noreferrer', title: p.source }, 'Source and issues') : null,
+    h('span', { class: 'help' }, p.license ? ` Licence: ${p.license} ` : ' '),
+    h('button', { class: 'small danger', onclick: async () => {
+      if (!(await ask({ title: `Remove ${p.name}?`, ok: 'Remove', danger: true, body: `The plugin goes, with its settings and the files you gave it.${engine ? ' It is this Echo\'s wake word engine: Amazon\'s wake word listens until it is installed again or you choose another engine.' : ''}` }))) return;
+      plgDo('Removing…', () => echo.call('POST', `/api/plugins/${p.id}/remove`, 'remove'));
+    } }, 'Remove'));
+  const actions = groups.actions.map((a) => plgAction(p, a, groups.voices.length && a.name === 'reset' ? 'danger' : ''));
+  const controls = groups.voices.length || actions.length ? h('div', { class: 'card plg-buttons' },
+    h('div', { class: 'sub-head' }, groups.voices.length ? 'Voice profiles' : 'Actions'),
+    groups.voices.map((v) => plgVoice(p, v)),
+    actions.length ? h('div', { class: 'btns plg-actions' }, actions) : null,
+    h('p', { class: 'help plg-help' }, 'Home Assistant can call these actions too.')) : null;
+  const activity = groups.rows.length ? titled('Activity', groups.rows.map((r) => infoRow(r.label, hmrows.text(r), null, null))) : null;
+  if (activity) activity.classList.add('plg-live');
+  const settings = rows.length ? titled('Settings', rows) : null;
+  const files = groups.files.map((s) => h('div', { class: 'card' }, plgFilesSection(p, s)));
+  const uses = plgUses(p);
+  const permissions = plgFold('Permissions', plgCapList(p.caps, p.widens) ||
+    h('p', { class: 'help plg-help' }, 'Nothing beyond running and reading its own settings.'));
+  const about = plgFold('Plugin details', p.description ? h('p', { class: 'help plg-help' }, p.description) : null,
+    p.here === false ? null : plgDevelop(p), foot);
+  if (newer) head.append(h('div', { class: 'card-foot' },
+    h('button', { class: 'small primary', disabled: !!plgBusy, onclick: () => plgFetch(p.id) },
+      p.here === false ? `Install version ${newer.version_name || newer.version} for this hassmic` : `Update to version ${newer.version_name || newer.version}`)));
+  // Stable columns as readings change. Each card is one list of rows, including on a phone.
+  return h('div', { class: 'plugin plg-page', id: `plugin-${p.id}` }, head,
+    h('div', { class: 'plg-deck' },
+      controls || settings ? h('div', { class: 'plg-controls' }, controls, settings) : null,
+      h('div', { class: 'plg-status' }, activity, files, uses.length ? titled('What it uses', uses) : null, permissions, about)));
+}
+
+// Keep a disclosure open across the next status poll, but not when changing plugins.
+function plgFold(title, ...children) {
+  const prior = [...plgDetail.querySelectorAll('details[open]')].some((d) => d.dataset.fold === title);
+  return h('details', { class: 'card', 'data-fold': title, open: prior }, h('summary', { 'data-k': 'fold ' + title }, title), children);
 }
 
 // ---- the plugin index (plugin_fetch.c): browsed on a page of its own, one list of rows all alike
@@ -704,7 +812,7 @@ const hmbrowse = (() => {
     },
   };
 })();
-if (typeof module !== 'undefined') module.exports = Object.assign({ hmrows, hmwall }, hmbrowse);
+if (typeof module !== 'undefined') module.exports = Object.assign({ hmrows, hmwall, hmpluginnav, plgGroups, plgNotice }, hmbrowse);
 // the plugin index's list of withdrawn plugins this Echo has (plugin_index.c): its date (its serial is the time of
 // its last change) and how long ago the Echo last had word that it is the newest.  The network can keep it away,
 // never change it (docs/SECURITY.md): so its age is shown, and a week without word is a warning
@@ -789,12 +897,61 @@ function renderBrowse(force) {
     h('p', { class: 'help plg-help' }, 'Installing: the Echo downloads the package from the index, checks its signatures, and shows what the plugin may do; you accept that with the Echo\'s action button. An update that asks for nothing new needs no button.')].filter(Boolean));
 }
 
+// The link opens the overview. The button next to it opens the list without leaving the current page.
+function buildPluginNav(nav, link) {
+  plgNav = h('div', { id: 'installed-links', class: 'nav-plugin-list hidden', role: 'group', 'aria-label': 'Installed plugins' });
+  plgToggle = h('button', { type: 'button', class: 'icon-btn hidden', 'aria-controls': plgNav.id, 'aria-expanded': 'false',
+    'aria-label': 'Installed plugins', onclick: () => { expandPlugins(plgNav.classList.contains('hidden')); markNav(); } }, icon('chevron'));
+  nav.append(h('div', { class: 'nav-plugins' }, link, plgToggle), plgNav);
+}
+function expandPlugins(open) {
+  plgNav.classList.toggle('hidden', !open);
+  plgToggle.setAttribute('aria-expanded', String(open));
+}
+
+// A sensor reading can change every poll. Leave the links and keyboard focus alone until the list changes.
+function renderPluginNav() {
+  const entries = hmpluginnav.entries(plg.plugins), sig = JSON.stringify(entries);
+  if (sig === plgNav.dataset.list) return;
+  plgNav.dataset.list = sig;
+  plgToggle.classList.toggle('hidden', !entries.length);
+  if (!entries.length) expandPlugins(false);
+  plgNav.replaceChildren(...entries.map((p) => h('a', { class: 'nav-plugin-item', href: p.href, title: p.name,
+    onclick: () => { if (location.hash === p.href) menu(false); } }, h('bdi', { class: 'nav-t' }, p.name))));
+  markNav();
+}
+
+function buildPluginDetail(el) {
+  plgDetail = h('div');
+  el.append(h('p', { class: 'help plg-back' }, h('a', { href: '#/plugins' }, '← Plugins installed on this Echo')), plgDetail);
+  selectPlugin('');
+}
+function selectPlugin(id) {
+  plgSelected = id;
+  if (id) { plgDetail.replaceChildren(); expandPlugins(!plg || plg.plugins.length > 0); renderPluginDetail(); }
+  else plgDetail.replaceChildren(h('p', { class: 'help' }, 'Choose a plugin on the Plugins page.'));
+}
+const plgPicked = () => (plg && plgSelected && plg.plugins.find((x) => x.id === plgSelected)) || null;
+const plgName = () => (plgPicked() || {}).name || '';         // the tab's title (app.js setTitle)
+function renderPluginDetail() {
+  if (!plgSelected) return;
+  const p = plgPicked();
+  keepFocus(plgDetail, () => plgDetail.replaceChildren(...[
+    plgBusy ? h('p', { class: 'help', role: 'status' }, plgBusy) : null,
+    p ? plgCard(p) : h('p', { class: 'help' }, plg ? 'This plugin is not installed on this Echo.' : 'Loading…'),
+  ].filter(Boolean)));
+  setTitle();
+}
+
 function renderPlugins(force) {
   renderBrowse(force);
-  if (!plgBox || !plg) return;
+  if (!plgBox || !plg || !plgDetail) return;
   const sig = JSON.stringify(plg) + JSON.stringify(((plgIx || {}).plugins || []).map((x) => [x.id, x.here && x.here.version])) + plgBusy + [...plgOpen].join();
   if (!force && sig === plgSig) return;
-  if (!force && plgBox.contains(document.activeElement) && /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName)) return;      // not under someone's typing
+  // not under someone's typing.  A switch is no typing: it keeps the focus over a redraw (keepFocus), and holding
+  // the redraws back for it left "Starting…" standing until the focus went elsewhere
+  const at = document.activeElement;
+  if (!force && at && (plgBox.contains(at) || plgDetail.contains(at)) && at.matches('input:not([type=checkbox]), select, textarea')) return;
   plgSig = sig;
   const [sb, sbHelp] = SANDBOX[plg.sandbox] || SANDBOX.none, pick = h('input', { type: 'file', class: 'hidden', accept: '.hmp', onchange: () => { plgInstall(pick.files[0]); pick.value = ''; } });
   const more = moreOf('plg-sandbox', h('p', {}, sbHelp)), updates = plg.plugins.filter(plgNewer).length;
@@ -815,10 +972,12 @@ function renderPlugins(force) {
     h('div', { class: 'card-foot' }, pick,
       h('button', { class: 'small primary', onclick: () => { location.hash = '#/plugins/browse'; } }, 'Browse plugins'),
       h('button', { class: 'small', disabled: !!plgBusy, onclick: () => pick.click() }, 'Install from file…'),
-      h('span', { class: 'help' }, plgBusy ? ` ${plgBusy}` : updates ? ` ${plural(updates, 'update')} in the plugin index: on ${updates === 1 ? 'its card' : 'their cards'} below.` : ' A file: a plugin package (.hmp), from the index\'s page or its author.'))].filter(Boolean));
-  plgBox.replaceChildren(...(plg.plugins.length ? [h('div', { class: 'sub-head plg-installed' }, `Installed on this Echo (${plg.plugins.length})`), ...plg.plugins.map(plgCard)]
-    : [h('p', { class: 'help plg-help' }, 'No plugin is installed. "Browse plugins" shows what the plugin index has.')]));
+      h('span', { class: 'help' }, plgBusy ? ` ${plgBusy}` : updates ? ` ${plural(updates, 'update')} in the plugin index. Choose a plugin below to update it.` : ' A file: a plugin package (.hmp), from the index\'s page or its author.'))].filter(Boolean));
+  keepFocus(plgBox, () => plgBox.replaceChildren(...(plg.plugins.length ? [h('div', { class: 'sub-head plg-installed' }, `Installed on this Echo (${plg.plugins.length})`), ...plg.plugins.map(plgSummary)]
+    : [h('p', { class: 'help plg-help' }, 'No plugin is installed. "Browse plugins" shows what the plugin index has.')])));
   renderCopy();
+  renderPluginNav();
+  renderPluginDetail();
   if (typeof reflowPage === 'function') reflowPage();
 }
 

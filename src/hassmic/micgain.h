@@ -37,5 +37,6 @@ void micgain_init(struct micgain *g, int level);
  * Home Assistant): then the talker's level from before is kept. */
 void micgain_start(struct micgain *g, float keyword_db);
 void micgain_run(struct micgain *g, const int16_t *in, int16_t *out, size_t n);    /* 16 kHz mono; in == out is fine */
+void micgain_run_f(struct micgain *g, const float *in, int16_t *out, size_t n);    /* 16 kHz mono float in int16 scale */
 float micgain_talker_db(const struct micgain *g);                                   /* active speech level, dBFS */
 #endif
