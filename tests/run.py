@@ -97,6 +97,7 @@ TESTS = [
     ("sources", [PY, "tests/fake_ha_sources.py"]),
     ("wakesound", [PY, "tests/fake_ha_wakesound.py"]),
     ("wake-sound-auto", [PY, "tests/fake_ha_wake_sound.py"]),
+    ("wake-sound-2", [PY, "tests/fake_ha_wake_sound_2.py"]),
     ("wake-pause", [PY, "tests/fake_ha_pause.py"]),
     ("remote-bargein", [PY, "tests/fake_ha_remote_bargein.py"]),
     ("remote-followup", [PY, "tests/fake_ha_remote_followup.py"]),

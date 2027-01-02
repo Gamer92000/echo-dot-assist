@@ -105,7 +105,7 @@
 #define TTS_RATE         22050      /* assumed when audio-start carries no rate */
 
 static const char *const state_names[] = { "idle", "listening", "thinking", "speaking" };
-static int use_led = 1, use_earcon = 2, no_earcons, use_volume = 1, use_bt_announce = 1, use_bt = 1;
+static int use_led = 1, use_earcon = 2, use_earcon_2 = 0, no_earcons, use_volume = 1, use_bt_announce = 1, use_bt = 1;
 static unsigned sounds_off;               /* bit per sound: its own switch on the Sounds card; SND_WAKE's is use_earcon */
 static atomic_int sounds_pending;
 static void sound_queue(enum sound s) { atomic_fetch_or(&sounds_pending, 1 << s); }                          /* played by the earcon thread */
@@ -118,6 +118,14 @@ static void sound_request(enum sound s) { if (!no_earcons && (s == SND_WAKE ? us
  * (issue #82), and in a pause it can pass for speech and end the request (wake_auto_quiet).  The button's sound, a follow-up's and a barge-in by
  * the button play as with "on": only a wake word has a word to go straight on from */
 enum { WAKE_SOUND_OFF, WAKE_SOUND_ON, WAKE_SOUND_AUTO };
+/* Setting wake_sound_2 (issue #503): the second wake word's sound of its own; "same" (the default) follows wake_sound */
+enum { WAKE_SOUND_2_SAME, WAKE_SOUND_2_OFF, WAKE_SOUND_2_ON, WAKE_SOUND_2_AUTO };
+static int wake_sound_mode(int slot)                /* lock held: the sound setting of the wake word in that slot */
+{
+    if (slot == 1 && use_earcon_2 != WAKE_SOUND_2_SAME) return use_earcon_2 - 1;
+    return use_earcon;
+}
+static int wake_sound_run;                          /* under lock: the mode of the run's wake word (send_out's pause) */
 static struct wakeauto wake_auto;                   /* under lock: this run's wait for a pause after its wake word */
 static int wake_auto_next;                          /* under lock: the run about to start waits (pipeline_start takes it) */
 static int wake_auto_armed;                         /* under lock: this run waits from its first audio (mic_begin) */
@@ -129,15 +137,17 @@ static int wake_auto_armed;                         /* under lock: this run wait
  * 2.1 s after the lead-in in 8 of 12 cuts, none with the sound silenced.  Not silenced there: people may be talking over it.
  * Silence costs nothing here: the sound comes in a pause, and people speak once it has played */
 static int wake_auto_quiet;
-static void wake_sound_word(void)                   /* lock held: a wake word's run is about to start */
+static void wake_sound_word(int slot)               /* lock held: a wake word's run is about to start */
 {
-    if (use_earcon != WAKE_SOUND_AUTO) sound_request(SND_WAKE);
-    else if (!no_earcons) wake_auto_next = 1;
+    wake_sound_run = wake_sound_mode(slot);
+    if (wake_sound_run == WAKE_SOUND_ON) { if (!no_earcons) sound_queue(SND_WAKE); }
+    else if (wake_sound_run == WAKE_SOUND_AUTO && !no_earcons) wake_auto_next = 1;
 }
 static void wake_sound_drop(void)                   /* lock held: what the wake word's sound was for is over */
 {
     atomic_fetch_and(&sounds_pending, ~(1 << SND_WAKE | 1 << SND_TOUCH));
     wake_auto.state = WAKEAUTO_OFF; wake_auto_armed = wake_auto_next = 0; wake_auto_quiet = 0;
+    wake_sound_run = use_earcon;
 }
 
 const char *core_name;                  /* name_make(), or -n (the PC) */
@@ -1162,6 +1172,7 @@ static void listening(int on) { listen_pipe = on; listening_apply(); }
  * send per listening plugin that never waits (plugin.c) */
 static int req_open, req_why;
 static int barge_src;                               /* lock held: what the run after a cut reply is (core_pipeline_finish) */
+static int barge_slot;                              /* lock held: that wake word's slot (wake_sound_word, issue #503) */
 static void req_begin(int source)
 {
     /* muted, no microphone audio leaves the Echo (mute_update): no run starts then (pipeline_start, core_remote_wake),
@@ -1274,6 +1285,7 @@ static void pipeline_start(uint64_t from, int source)
     run_wake = from != 0;
     run_end = from;
     run_source = source;
+    if (source != PLUGIN_REQ_WAKE_WORD) wake_sound_run = use_earcon;    /* the wake word's own (wake_sound_word) stays */
     whisper_run();
     if (told) {
         uint64_t lead = CAP_RATE / 10, at = kw_begin > lead ? kw_begin - lead : 0;
@@ -1340,7 +1352,7 @@ void core_remote_wake(void)
          * cut below, which flushed the client's reply under it */
         LOGT(LOG_REQUESTS, "Home Assistant's wake word during the reply: left to the client (-D)\n");
         wake_cut = 1; wake_wait = 0;
-        barge_in = 0; barge_from = 0;
+        barge_in = 0; barge_from = 0; barge_slot = 0;
         quiet = 1;
     } else if (state == SPEAKING) {
         /* During a reply (wake_listen): cut it.  This run goes on as the request, so the words Home Assistant buffered
@@ -1350,12 +1362,13 @@ void core_remote_wake(void)
         LOGT(LOG_REQUESTS, "barge-in\n");
         wake_cut_ms = mono_ms();
         wake_cut = 1; wake_wait = 0;
-        barge_in = 0; barge_from = 0;
+        barge_in = 0; barge_from = 0; barge_slot = 0;
         atomic_store(&flush_playback, 1);
         if (proto->reply_cut) proto->reply_cut();
     }
     run_wake = 1; run_end = 0;                          /* (Home Assistant's word: no clip of ours) */
     run_source = PLUGIN_REQ_HA_WAKE;
+    wake_sound_run = use_earcon;
     wake_told("detected");
     if (!quiet && use_earcon != WAKE_SOUND_AUTO) sound_request(SND_WAKE);
     else if (!quiet && !no_earcons) {
@@ -1407,6 +1420,7 @@ void core_run_over(void)
 }
 
 int core_wake_sound(int set) { if (set >= 0) use_earcon = set > WAKE_SOUND_AUTO ? WAKE_SOUND_AUTO : set; return use_earcon; }
+int core_wake_sound_2(int set) { if (set >= 0) use_earcon_2 = set > WAKE_SOUND_2_AUTO ? WAKE_SOUND_2_AUTO : set; return use_earcon_2; }
 int core_sound_on(int s, int set)
 {
     if (set >= 0) sounds_off = set ? sounds_off & ~(1u << s) : sounds_off | 1u << s;
@@ -1768,7 +1782,7 @@ static void on_whisper(int whispered, int confidence, int threshold)
 static void mics_off(void)
 {
     if (barge_in) LOGT(LOG_REQUESTS, "muted: the run that was to follow does not start\n");
-    barge_in = 0; barge_from = 0; barge_src = 0;
+    barge_in = 0; barge_from = 0; barge_src = 0; barge_slot = 0;
     if (state == LISTENING) { core_pipeline_finish(); return; }
     if (!atomic_load(&streaming)) return;
     if (state == IDLE) {
@@ -1896,7 +1910,7 @@ void core_pipeline_finish(void)
         else if (proto->stop) proto->stop();
     }
     mic_stopped();
-    if (barge_in && core_muted()) { LOGT(LOG_REQUESTS, "muted: the run that was to follow does not start\n"); barge_in = 0; barge_from = 0; barge_src = 0; }
+    if (barge_in && core_muted()) { LOGT(LOG_REQUESTS, "muted: the run that was to follow does not start\n"); barge_in = 0; barge_from = 0; barge_src = 0; barge_slot = 0; }
     if (barge_in && connected && satellite_running) duck_follow();    /* the next run starts below: no "off" between */
     core_set_state(IDLE);
     /* Only microWakeWord and a wake word plugin (WAKE_RESET) have a reset now: wake_pryon.c has none.  The 3 s came
@@ -1909,7 +1923,7 @@ void core_pipeline_finish(void)
          * the wait (an announcement's reply) leaves it to that too; a run asked for meanwhile ended it (pipeline_start) */
         if (!barge_in && atomic_load(&retry_at)) return;
         retry_ms = 0;
-        if (barge_in && barge_src == PLUGIN_REQ_WAKE_WORD) wake_sound_word();     /* a wake word cut the reply */
+        if (barge_in && barge_src == PLUGIN_REQ_WAKE_WORD) wake_sound_word(barge_slot);     /* a wake word cut the reply */
         else if (barge_in) sound_request(SND_WAKE);
         uint64_t from = barge_in ? barge_from : 0;      /* what was said after the wake word while the reply was cut */
         /* no barge-in: -w remote's stream for the wake word, no request yet (core_error tells the two apart by it) */
@@ -1917,6 +1931,7 @@ void core_pipeline_finish(void)
         follow_up = barge_in && !core_local_wake;
         barge_in = 0; barge_from = 0;
         pipeline_start(from, source);
+        barge_slot = 0;
         follow_up = 0; barge_src = 0;
     }
 }
@@ -2050,7 +2065,7 @@ static void trigger(int touch, uint64_t from)
         if (!touch && stopped_now()) LOGT(LOG_REQUESTS, "stop: came during the round, nothing started\n");
         else if (!touch && state == IDLE && satellite_running && !core_muted()) {
             wake_cut_ms = mono_ms();
-            wake_sound_word();
+            wake_sound_word(kw_slot);
             pipeline_start(from, PLUGIN_REQ_WAKE_WORD);
         }
     } else if (!connected || !satellite_running || core_muted()) {
@@ -2081,7 +2096,7 @@ static void trigger(int touch, uint64_t from)
         if (atomic_load(&alarm_on) || call_was != CALL_IDLE) wake_cut_ms = mono_ms();     /* its "stop" drops this pipeline again */
         if (touch) wake_phrase[0] = 0;                          /* the button: the first wake word's assistant */
         if (touch) sound_request(SND_TOUCH);
-        else wake_sound_word();
+        else wake_sound_word(kw_slot);
         pipeline_start(touch ? 0 : from, touch ? PLUGIN_REQ_BUTTON : PLUGIN_REQ_WAKE_WORD);
     } else if (state == SPEAKING && !touch && stopped_now()) {
         /* its "stop" came during the round to a THINKING run whose reply began before the round ended: the reply is
@@ -2100,7 +2115,7 @@ static void trigger(int touch, uint64_t from)
                                                                              * say that: continue-conversation sets it too */
         LOGT(LOG_REQUESTS, "barge-in\n");
         wake_cut_ms = mono_ms();
-        barge_in = 1; barge_from = from; barge_src = touch ? PLUGIN_REQ_BUTTON : PLUGIN_REQ_WAKE_WORD;
+        barge_in = 1; barge_from = from; barge_src = touch ? PLUGIN_REQ_BUTTON : PLUGIN_REQ_WAKE_WORD; barge_slot = kw_slot;
         tts_cut();                          /* playback thread drops TTS up to audio-stop, then we restart */
     }
     wake_ring_clear();                              /* a trigger may have stopped or cancelled instead of listening */
@@ -2555,9 +2570,9 @@ static void send_out(const int16_t *pcm, size_t n, int sound, uint64_t at)
     switch (wakeauto_run(&wake_auto, pcm, n, own)) {    /* setting wake_sound "auto" */
     case WAKEAUTO_PAUSE:
         /* the run listens on (Home Assistant waits 15 s for speech to begin): the sound now, in the pause */
-        if (use_earcon == WAKE_SOUND_AUTO && state == LISTENING) {
+        if (wake_sound_run == WAKE_SOUND_AUTO && state == LISTENING) {
             LOGT(LOG_REQUESTS, "wake sound: nothing said within %d ms of the wake word, played (silence to Home Assistant while it sounds)\n", WAKEAUTO_WAIT_MS);
-            sound_request(SND_WAKE);
+            if (!no_earcons) sound_queue(SND_WAKE);
             wake_auto_quiet = 1;
             /* the pause goes on past the sound: it is shortened for as long after it as people take to speak */
             pausemove_extend(&pause_mv, at + n + PAUSE_AFTER_SOUND);
@@ -5093,6 +5108,17 @@ static int wake_phase_ok(void)
     return ring_n % loop == at % loop;
 }
 
+/* Tests: HASSMIC_FAKE_WAKE_SLOT names a file holding the slot SIGUSR1's word comes from (default: the first; a file,
+ * so that one run can be woken in both slots; issue #503) */
+static int wake_fake_slot(void)
+{
+    const char *p = getenv("HASSMIC_FAKE_WAKE_SLOT"); FILE *f; int s = 0;
+    if (!p || !(f = fopen(p, "r"))) return 0;
+    if (fscanf(f, "%d", &s) != 1) s = 0;
+    fclose(f);
+    return s > 0 && s < WAKE_SLOTS ? s : 0;
+}
+
 #define CAP_HELD_MS 100
 static void *capture_thread(void *arg)
 {
@@ -5126,15 +5152,21 @@ static void *capture_thread(void *arg)
           static int phase_wait;                                      /* tests: SIGUSR1's word waits for its place */
           if (t == 1 && !wake_phase_ok()) { phase_wait = 1; t = 0; }
           else if (!t && phase_wait && wake_phase_ok()) { phase_wait = 0; t = 1; }
-          if (t == 1) { pthread_mutex_lock(&core_lock); wake_phrase[0] = 0; heard_ms = mono_ms(); wake_told("detected"); pthread_mutex_unlock(&core_lock); }   /* the first one's */
+          int fs = 0;
+          if (t == 1) {
+              fs = wake_fake_slot();
+              pthread_mutex_lock(&core_lock);
+              if (fs) snprintf(wake_phrase, sizeof wake_phrase, "%s", wake_loaded[fs]); else wake_phrase[0] = 0;
+              heard_ms = mono_ms(); wake_told("detected"); pthread_mutex_unlock(&core_lock);
+          }
           if (t == 3) { wake_clip(WAKECLIP_NEAR_MISS, 0, ring_n > lag ? ring_n - lag : 0); wake_tell("near_miss"); }    /* SIGTTOU: Pryon's near miss */
           if (t == 2) trigger(1, 0);
           else if (t == 1) {
               uint64_t b = ring_n > CAP_RATE ? ring_n - CAP_RATE * 6 / 10 : 0, e = ring_n > CAP_RATE ? ring_n - lag : ring_n;
-              pthread_mutex_lock(&core_lock); kw_begin = b; kw_end = e; kw_slot = 0;
+              pthread_mutex_lock(&core_lock); kw_begin = b; kw_end = e; kw_slot = fs;
               if (getenv("HASSMIC_FAKE_KEYWORD")) keyword_db = 10 * log10f((ring_power(b, e) + 1) / (32768.0f * 32768.0f));   /* as on_wake: the tail is looked for */
               pthread_mutex_unlock(&core_lock);
-              wake_clip(WAKECLIP_DETECTED, 0, e);
+              wake_clip(WAKECLIP_DETECTED, fs, e);
               wake_heard(b, e, 1);
           } }
         if (atomic_exchange(&stop_pending, 0)) {                   /* SIGHUP: the "stop" keyword, for tests on the PC */

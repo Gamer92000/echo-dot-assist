@@ -189,7 +189,7 @@ enum { KEY_NOISE = 2, KEY_MIC_LEVEL, KEY_MULT, KEY_MUTE, KEY_WAKE_SOUND, KEY_SEN
        KEY_WIFI_SIGNAL, KEY_AMBIENT_TEMP, KEY_AUDIO_JACK, KEY_BT_LEAVE,
        /* the clock display (display.h): the entities of its settings, and the action that puts text on it */
        KEY_CLOCK_ON, KEY_CLOCK_LEVEL, KEY_CLOCK_MODE, KEY_CLOCK_TIMERS, KEY_CLOCK_AUTO, KEY_CLOCK_12H,
-       KEY_CLOCK_SHOW };
+       KEY_CLOCK_SHOW, KEY_WAKE_SOUND_2 };
 enum { MP_KEY = 1, MP_IDLE = 1, MP_PLAYING = 2, MP_PAUSED = 3, MP_CMD_PLAY = 0, MP_CMD_PAUSE = 1, MP_CMD_STOP = 2, MP_CMD_MUTE = 3, MP_CMD_UNMUTE = 4 };
 /* A music plugin is listed (plugin.h plugin_has_music, docs/plugins.md 4.7): the media player offers pause and play
  * besides, for what the plugin plays; without one the features stay what they were */
@@ -620,6 +620,8 @@ static void timer_end_text(char *out, size_t cap, long long left_ms)    /* lock 
 
 /* Home Assistant's select "Wake sound", by core_wake_sound's value (settings.c's are off, on, auto) */
 static const char *const wake_sound_names[3] = { "Off", "On", "Automatic" };
+/* Home Assistant's select "Wake sound 2" (issue #503), by core_wake_sound_2's value */
+static const char *const wake_sound_2_names[4] = { "Same as Wake sound", "Off", "On", "Automatic" };
 static int listed(int key);
 /* what the clock face shows, in settings.c clock_face_values' order, named as the settings page does (web/app.js) */
 static const char *const clock_face_names[] = { "Time", "Time and temperature" };
@@ -633,6 +635,7 @@ static void send_setting(int key)       /* lock held */
     case KEY_MIC_LEVEL: pb_float(&b, 2, settings_mic_level()); send_state(NUMBER_STATE, &b); break;
     case KEY_MUTE:  pb_uint(&b, 2, core_muted()); send_state(SWITCH_STATE, &b); break;
     case KEY_WAKE_SOUND: pb_str(&b, 2, wake_sound_names[core_wake_sound(-1)]); send_state(SELECT_STATE, &b); break;
+    case KEY_WAKE_SOUND_2: pb_str(&b, 2, wake_sound_2_names[core_wake_sound_2(-1)]); send_state(SELECT_STATE, &b); break;
     case KEY_BT_PAIRING: if (ble_present()) { pb_uint(&b, 2, a2dp_pairing()); send_state(SWITCH_STATE, &b); } break;
     case KEY_BT_ANNOUNCE: if (ble_present()) { pb_uint(&b, 2, core_bt_announce(-1)); send_state(SWITCH_STATE, &b); } break;
     case KEY_DND:   pb_uint(&b, 2, core_dnd(-1)); send_state(SWITCH_STATE, &b); break;
@@ -1109,6 +1112,9 @@ static void send_setting_entities(void)
     { PB(b, 160); pb_str(&b, 1, "wake_sound"); pb_fixed32(&b, 2, KEY_WAKE_SOUND); pb_str(&b, 3, "Wake sound"); pb_str(&b, 5, "mdi:bell-ring");
       for (int i = 0; i < 3; i++) pb_str(&b, 6, wake_sound_names[i]);
       pb_uint(&b, 8, 1); send_msg(LIST_SELECT, &b); }
+    { PB(b, 160); pb_str(&b, 1, "wake_sound_2"); pb_fixed32(&b, 2, KEY_WAKE_SOUND_2); pb_str(&b, 3, "Wake sound 2"); pb_str(&b, 5, "mdi:bell-ring");
+      for (int i = 0; i < 4; i++) pb_str(&b, 6, wake_sound_2_names[i]);
+      pb_uint(&b, 8, 1); send_msg(LIST_SELECT, &b); }
     /* Sound detection (sound.h): one event entity whose event type names the sound; Home Assistant keeps each with its
      * time, automations trigger on the type. */
     if (listed(KEY_SOUND)) { PB(b, 384); pb_str(&b, 1, "sound"); pb_fixed32(&b, 2, KEY_SOUND); pb_str(&b, 3, "Sound"); pb_str(&b, 5, "mdi:waveform");
@@ -1341,6 +1347,7 @@ static void on_setting(unsigned type, const unsigned char *p, const unsigned cha
     }
     else if (type == SWITCH_COMMAND && key == KEY_MUTE) { core_soft_mute(on); settings_save(); send_setting(KEY_MUTE); return; }
     else if (type == SELECT_COMMAND && key == KEY_WAKE_SOUND) { for (int i = 0; i < 3; i++) if (!strcmp(opt, wake_sound_names[i])) core_wake_sound(i); }
+    else if (type == SELECT_COMMAND && key == KEY_WAKE_SOUND_2) { for (int i = 0; i < 4; i++) if (!strcmp(opt, wake_sound_2_names[i])) core_wake_sound_2(i); }
     else if (type == SWITCH_COMMAND && key == KEY_BT_ANNOUNCE) core_bt_announce(on);
     else if (type == SWITCH_COMMAND && key == KEY_DND) core_dnd(on);
     else if (type == SWITCH_COMMAND && key == KEY_BT_PAIRING) { a2dp_pair(on); return; }     /* its state follows through bt_changed */
@@ -1427,8 +1434,8 @@ static void on_setting(unsigned type, const unsigned char *p, const unsigned cha
         core_set_eq(key - KEY_EQ_BASS, (int)lroundf(num)); send_setting(key); return;
     }
     else return;
-    fprintf(stderr, "settings: mic_level=%d noise_reduction=%s mute=%d wake_sound=%d bt_announce=%d dnd=%d bt_lang=%s\n", settings_mic_level(),
-            denoise_names[core_mic_denoise(-1)], core_soft_mute(-1), core_wake_sound(-1), core_bt_announce(-1), core_dnd(-1), settings_bt_lang()->code);
+    fprintf(stderr, "settings: mic_level=%d noise_reduction=%s mute=%d wake_sound=%d wake_sound_2=%d bt_announce=%d dnd=%d bt_lang=%s\n", settings_mic_level(),
+            denoise_names[core_mic_denoise(-1)], core_soft_mute(-1), core_wake_sound(-1), core_wake_sound_2(-1), core_bt_announce(-1), core_dnd(-1), settings_bt_lang()->code);
     settings_save(); send_setting(key);
 }
 
@@ -2507,7 +2514,7 @@ static void on_va_set_config(const unsigned char *p, const unsigned char *end)
 /* lock held: every setting's state, to a client that subscribed (and after the web page changed one) */
 static void send_all_settings(void)
 {
-    send_setting(KEY_MIC_LEVEL); send_setting(KEY_DENOISE); send_setting(KEY_MUTE); send_setting(KEY_WAKE_SOUND); send_setting(KEY_BT_PAIRING); send_setting(KEY_BT_ANNOUNCE); send_setting(KEY_DND); send_setting(KEY_SOUND_DETECTION);
+    send_setting(KEY_MIC_LEVEL); send_setting(KEY_DENOISE); send_setting(KEY_MUTE); send_setting(KEY_WAKE_SOUND); send_setting(KEY_WAKE_SOUND_2); send_setting(KEY_BT_PAIRING); send_setting(KEY_BT_ANNOUNCE); send_setting(KEY_DND); send_setting(KEY_SOUND_DETECTION);
         send_setting(KEY_BT_LANG);
         for (int k = KEY_EQ_BASS; k <= KEY_EQ_TREBLE; k++) send_setting(k);
         for (int k = KEY_ARB_JOIN; k <= KEY_ARB_PEERS; k++) send_setting(k);

@@ -2,6 +2,13 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2027-01-02 — A separate wake sound for Wake word 2
+
+- **The second wake word can have its own tone** (issue #503). **Wake sound 2** is a new select in Home Assistant
+  (and a row on **Voice › Wake sound**): Same as Wake sound (the default), Off, On or Automatic. Same as Wake sound
+  follows the Wake sound setting, so existing Echos behave as before. Off, On and Automatic apply to **Wake word 2**
+  alone: for example, the first word can play the tone while the second stays silent.
+
 ## 2027-01-01 — An Echo that lost the Wi-Fi tries again by itself
 
 - **An Echo Dot 5 that lost its Wi-Fi stayed away for almost a day, until it was unplugged.** It kept its old network

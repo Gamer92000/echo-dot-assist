@@ -43,7 +43,8 @@ A few things the Echo does on the way, so you know what you see and hear:
 ## The wake sound
 
 The tone that says "I'm listening". Set it on the [settings page](Settings-page.md) under **Voice › Wake sound**,
-or with the "Wake sound" select in Home Assistant.
+or with the "Wake sound" select in Home Assistant. **Wake sound 2**, beside it, sets the tone of the second wake word
+on its own (Same as Wake sound, Off, On or Automatic); Same as Wake sound follows this setting.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="img/settings/card-voice--wake-sound-dark.png">
