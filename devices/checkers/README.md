@@ -35,7 +35,9 @@ The unlock and install write to the Echo's flash. These rules keep it recoverabl
 ## What you need
 
 - The Echo Show 5 1st gen, its power supply, and a micro-USB cable.
-- A Linux PC (x86_64 is easiest: the setup downloads the qemu-arm it needs; elsewhere install `qemu-user`).
+- A Linux PC (x86_64 is easiest: the setup downloads the qemu-arm it needs; elsewhere install `qemu-user`; not a
+  32-bit ARM PC such as a Raspberry Pi running 32-bit Raspberry Pi OS or DietPi: the root step's bionic policy tool
+  aborts under qemu-arm there, issue #506; an aarch64 PC needs 4 KiB pages).
 - One file to download yourself: save it into `~/Downloads`, the guided setup picks it up from there (or from
   `firmware/checkers/`) and checks its sha256. The two programs below it the setup fetches itself.
 

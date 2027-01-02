@@ -2,6 +2,14 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2027-01-02 — The Echo Shows' setup says so on a 32-bit ARM PC
+
+- **The guided setup of the Echo Show 5 and Echo Show 8 (1st gen) now warns on a 32-bit ARM PC** (issue #506), such as
+  a Raspberry Pi running 32-bit Raspberry Pi OS or DietPi, and on an aarch64 PC with 16 KiB pages. The root step runs the
+  Echo's 32-bit ARM policy tool under qemu-arm, which aborts there on the firmware's `libc.so`. The warning comes in the
+  downloads step, before the Echo is unlocked and wiped, and asks before going on; use a 64-bit PC (an Ubuntu live USB
+  stick works).
+
 ## 2027-01-01 — An Echo that lost the Wi-Fi tries again by itself
 
 - **An Echo Dot 5 that lost its Wi-Fi stayed away for almost a day, until it was unplugged.** It kept its old network

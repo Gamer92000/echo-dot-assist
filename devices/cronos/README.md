@@ -37,7 +37,9 @@ On an aarch64 PC such as a Raspberry Pi the guided setup installs `qemu-user` fr
 tool (its qemu-arm download is x86_64) and,
 on Ubuntu 24.04 and later, asks to allow user namespaces until the next boot (`tools/qrun.sh` needs one). The NDK is
 x86_64 too: take the release's binaries when the setup offers them, else the build runs under `qemu-user-binfmt`
-(about 15 min on a Raspberry Pi 4; docs/re-cronos.md, "First install"). Over ssh the udev step gives the USB devices
+(about 15 min on a Raspberry Pi 4; docs/re-cronos.md, "First install"). On a 32-bit ARM PC (`armv7l`, e.g. DietPi or
+32-bit Raspberry Pi OS) the policy tool aborts under qemu-arm instead (bionic's linker on the firmware's `libc.so`,
+issue #506): use a 64-bit PC, and on aarch64 one with 4 KiB pages. Over ssh the udev step gives the USB devices
 to a group the user is in (`plugdev`, `adbusers`, `sudo` or `wheel`): `uaccess` serves only whoever sits at the PC.
 
 **Never write lk, preloader, tee1/tee2 (tz) or any other bootloader partition.** This model has no bootrom USB download:
