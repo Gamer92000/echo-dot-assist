@@ -10,6 +10,7 @@
 #include "duck.h"
 #include "https.h"
 #include "sntp.h"
+#include "saystrip.h"
 #include "ble.h"
 #include "btout.h"
 #include "micend.h"
@@ -248,7 +249,7 @@ static const char *const clock_face_values[] = { "clock", "temperature" };
 
 /* ---------------------------------------------------------------- the table */
 
-enum id { WAKE_ENGINE, SPEECH_LANG, WAKE_ADAPT, WAKE_CLIPS, MIC_LEVEL, DENOISE, WAKE_SOUND, SOUND_TOUCH, SOUND_MICS_OFF, SOUND_MICS_ON, SOUND_VOLUME, SOUND_BT_ON, SOUND_BT_OFF, WAKE_SOUND_REMOVAL, MUTE, DND, TIMER_RING, TIMER_SOUND, TIMER_STOP_ANY, TIMER_STOP_OTHERS, STOP_ENDS, STOP_CHECK, ANSWER_VOICE, MULTI_PRESS, BUTTON_RESET, WAKE_IN_REQ, END_REQ, BT_ANNOUNCE, BT_LANG, LED_AUTO, LED_LEVEL, OFFLINE_RING, CLOCK_ON, CLOCK_LEVEL, CLOCK_MODE, CLOCK_TIMERS, CLOCK_AUTO, CLOCK_LEAST, CLOCK_12H, RING_ROT, BAND, MUSIC_PAGE, SCR_AUTO, SCR_LEVEL, SCR_ADJUST, SCR_COLOUR, SCREEN_TEXT, SCREEN_HOLD, SCREEN_TIMERS, SCR_SLEEP, SCR_CLOCK, DATE_LANG, SCR_MOTION_KEEP, SCR_MOTION_WAKE, ARB, ARB_RING, ARB_MODE, ARB_AUTO, ARB_WINDOW, ARB_OFFSET, SOUND, WHISPER, WAKE_EVENTS, PLUGINS, COMMUNITY, REQUEST_TEXT, RING_LIVE, WIFI_MOTION,
+enum id { WAKE_ENGINE, SPEECH_LANG, WAKE_ADAPT, WAKE_CLIPS, MIC_LEVEL, DENOISE, WAKE_SOUND, SOUND_TOUCH, SOUND_MICS_OFF, SOUND_MICS_ON, SOUND_VOLUME, SOUND_BT_ON, SOUND_BT_OFF, WAKE_SOUND_REMOVAL, MUTE, DND, TIMER_RING, TIMER_SOUND, TIMER_STOP_ANY, TIMER_STOP_OTHERS, STOP_ENDS, STOP_CHECK, ANSWER_VOICE, TRANSCRIPT_STRIP, MULTI_PRESS, BUTTON_RESET, WAKE_IN_REQ, END_REQ, BT_ANNOUNCE, BT_LANG, LED_AUTO, LED_LEVEL, OFFLINE_RING, CLOCK_ON, CLOCK_LEVEL, CLOCK_MODE, CLOCK_TIMERS, CLOCK_AUTO, CLOCK_LEAST, CLOCK_12H, RING_ROT, BAND, MUSIC_PAGE, SCR_AUTO, SCR_LEVEL, SCR_ADJUST, SCR_COLOUR, SCREEN_TEXT, SCREEN_HOLD, SCREEN_TIMERS, SCR_SLEEP, SCR_CLOCK, DATE_LANG, SCR_MOTION_KEEP, SCR_MOTION_WAKE, ARB, ARB_RING, ARB_MODE, ARB_AUTO, ARB_WINDOW, ARB_OFFSET, SOUND, WHISPER, WAKE_EVENTS, PLUGINS, COMMUNITY, REQUEST_TEXT, RING_LIVE, WIFI_MOTION,
           WIFI_SENS, ULTRASOUND_MOTION, ULTRASOUND_RANGE, ULTRASOUND_SENS, WIFI_SIGNAL, AMBIENT_TEMP, AUDIO_JACK, LIGHT_SENSOR, BT_PROXY, BT_AUDIO, BT_RECONNECT, BT_SPEAKER, BT_OUT_DELAY, BT_OUT_AWAKE, BT_OUT_STAY, DROPIN, DROPIN_ANSWER, BT_CALLS, UPDATES, HTTPS_VERIFY, NTP_ON, WIFI_ROAM, KIOSK_NET, KIOSK_MIC, KIOSK_CAM, KIOSK_DLNA, RADIO, THREAD_ROLE, ZIGBEE_ROLE, THREAD_NAT64, THREAD_PD, THREAD_CSL, RADIO_PROGRAM, SS_UNPAIRED, EQ_BASS, EQ_MID, EQ_TREBLE, SPK_GAIN, DUCK, DUCK_OTHERS, VOLUME, VOL_SPLIT,
           ASSIST_LINK, ASSIST_LEVEL, ASSIST_OFFSET, SOUNDS_LINK, SOUNDS_LEVEL, SOUNDS_OFFSET, TIMER_LINK, TIMER_LEVEL, TIMER_OFFSET,
           CALL_LINK, CALL_LEVEL, CALL_OFFSET,
@@ -306,6 +307,11 @@ static const struct setting table[NSET] = {
      * this Echo's own wake word began.  No entity in Home Assistant (the page, an import, a preset set it): Home
      * Assistant may not grant itself what it lets it do (SECURITY.md) */
     [ANSWER_VOICE] = { "answer_by_voice", "Answer calls by voice", "Voice", NULL, S_BOOL, 0, 1, 1, 0 },
+    /* main.c core_transcript (issue #467): an extended regular expression (saystrip.c) whose matches speech-to-text
+     * added to what was said, removed before "stop", "hang up" and "answer" are compared.  A text setting: settings_get
+     * is 0 and format() reads saystrip_get; state/config fits SETTINGS_LINE_MAX (SAYSTRIP_MAX).  Exported: the same
+     * Home Assistant appends to every Echo of the house */
+    [TRANSCRIPT_STRIP] = { "transcript_strip", "Remove from the transcript", "Voice", NULL, S_TEXT, 0, 0, 1, 0 },
     /* main.c: the request's audio from the wake word on (replay_whole); not with Home Assistant's wake word */
     [WAKE_IN_REQ] = { "wake_word_in_request", "Wake word in the request", "Voice", NULL, S_BOOL, 0, 1, 1, 0 },
     /* micend.c, issue #66: ESPHome only (Wyoming has no end of audio here) */
@@ -657,6 +663,7 @@ int settings_get(const struct setting *s)
     case STOP_ENDS: return core_stop_ends_listening(-1);
     case STOP_CHECK: return core_stop_check(-1);
     case ANSWER_VOICE: return core_answer_by_voice(-1);
+    case TRANSCRIPT_STRIP: return 0;
     case MULTI_PRESS: return buttons_multi_press(-1);
     case BUTTON_RESET: return buttons_hold_reset(-1);
     case WAKE_IN_REQ: return core_wake_in_request(-1);
@@ -891,6 +898,7 @@ static int parse(const struct setting *s, const char *v, int *out)
 {
     const char *const *names; char *end; long n;
     switch (s->type) {
+    case S_TEXT: *out = 0; return 0;
     case S_BOOL:
         if (!strcmp(v, "on") || !strcmp(v, "1") || !strcmp(v, "true")) { *out = 1; return 0; }
         if (!strcmp(v, "off") || !strcmp(v, "0") || !strcmp(v, "false")) { *out = 0; return 0; }
@@ -915,6 +923,7 @@ static int parse(const struct setting *s, const char *v, int *out)
 static size_t format(const struct setting *s, char *out, size_t cap)
 {
     const char *const *names; int v = settings_get(s);
+    if (s->type == S_TEXT) return (size_t)snprintf(out, cap, "%s", settings_text_of(s));
     if (s->type == S_BOOL) return (size_t)snprintf(out, cap, "%s", v ? "on" : "off");
     if (s->type == S_CHOICE) { int k = settings_choices(s, &names); return (size_t)snprintf(out, cap, "%s", v >= 0 && v < k ? names[v] : ""); }
     return (size_t)snprintf(out, cap, "%d", v);
@@ -944,7 +953,7 @@ void settings_save(void) { settings_write(); }
 /* 0 written, -1 not (said) */
 static int settings_write(void)
 {
-    char p[300], v[48]; struct statefile s;
+    char p[300], v[160]; struct statefile s;
     path(p, sizeof p, "config");
     if (statefile_open(&s, p, 0666)) { fprintf(stderr, "settings: cannot write %s.tmp\n", p); return -1; }
     fprintf(s.f, "# hassmic settings: name=value; the web page and Home Assistant write it\n");
@@ -1051,7 +1060,8 @@ void settings_load(void)
             /* the ring's level only counts with auto off: ledcontroller started its own auto at boot.  The band's
              * height main.c set before the band started (settings_peek: a preset not applied yet included); the
              * config's here would flip it to that and back to the preset's */
-            if (i == LED_AUTO) led_auto = x; else if (i == LED_LEVEL) led_level = x; else if (i != BAND) put(i, x);
+            if (i == TRANSCRIPT_STRIP) { char e[120]; if (saystrip_set(v, e, sizeof e)) fprintf(stderr, "settings: transcript_strip: %s\n", e); }
+            else if (i == LED_AUTO) led_auto = x; else if (i == LED_LEVEL) led_level = x; else if (i != BAND) put(i, x);
         }
     }
     fclose(f);
@@ -1141,6 +1151,7 @@ const char *settings_speech_language(void) { int l = speech_lang; return l > 0 &
 const char *settings_date_language(void) { int l = date_lang; return l > 0 && l < DATE_LANGS ? date_langs[l] : ""; }
 int settings_bt_proxy(void) { return bt_proxy; }
 int settings_on(const char *name) { const struct setting *s = settings_find(name); return s && s->type == S_BOOL && settings_get(s); }
+const char *settings_text_of(const struct setting *s) { return s == &table[TRANSCRIPT_STRIP] ? saystrip_get() : ""; }
 const struct bt_lang *settings_bt_lang(void) { return &bt_langs[bt_lang]; }
 int settings_bt_lang_index(int set) { if (set >= 0 && set < bt_lang_count) bt_lang = set; return bt_lang; }
 
@@ -1151,9 +1162,14 @@ int settings_set(const char *name, const char *value, char *err, size_t errsz)
     const struct setting *s = settings_find(name); int v;
     if (!s && loading_preset && colour_supported() && !strcmp(name, table[SCR_COLOUR].name)) s = &table[SCR_COLOUR];
     if (!s) { snprintf(err, errsz, "%s: no such setting on this Echo", name); return -1; }
+    if (s->type == S_TEXT) {
+        char why[160];
+        if (saystrip_set(value, why, sizeof why)) { snprintf(err, errsz, "%s: %s", name, why); return -1; }
+        v = 0;
+    }
     /* (a wake word engine not among the choices may be a plugin installed a moment ago: the list read anew, the store's
      * folder first, before it is refused; P4 of a review of 7be9343) */
-    if (parse(s, value, &v) && (s - table != WAKE_ENGINE || (core_wake_engines_fresh(), parse(s, value, &v)))) { snprintf(err, errsz, "%s: \"%s\" is not a value it takes", name, value); return -1; }
+    else if (parse(s, value, &v) && (s - table != WAKE_ENGINE || (core_wake_engines_fresh(), parse(s, value, &v)))) { snprintf(err, errsz, "%s: \"%s\" is not a value it takes", name, value); return -1; }
     int was = settings_get(s);
     put((enum id)(s - table), v);
     if (s - table == WAKE_ENGINE && settings_get(s) != v) { snprintf(err, errsz, "%s: %s", name, core_wake_refused()); return -1; }
@@ -1174,7 +1190,7 @@ int settings_set(const char *name, const char *value, char *err, size_t errsz)
 
 size_t settings_text(char *out, size_t cap, int export_only)
 {
-    size_t n = 0; char v[48];
+    size_t n = 0; char v[160];
     struct index x; index_get(&x);
     /* an export: the two plugin switches first, in the order settings_apply_text applies them (rank), then the table's
      * (the wake word engine its first row) */

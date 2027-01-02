@@ -2,6 +2,13 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2027-01-02 — Text added to a request by a speaker-recognition proxy can be left out
+
+- **A new setting "Voice › Requests › Remove from the transcript"** (issue #467): text that Home Assistant's speech-to-text
+  adds to what you said, like a speaker-recognition proxy's "[Recognized speaker: Johannes ...]" after "Answer", is
+  removed before the Echo looks for "stop", "hang up" and "answer" itself. An extended regular expression; empty by default.
+  What Home Assistant gets and the screen shows stay as they came.
+
 ## 2027-01-01 — An Echo that lost the Wi-Fi tries again by itself
 
 - **An Echo Dot 5 that lost its Wi-Fi stayed away for almost a day, until it was unplugged.** It kept its old network

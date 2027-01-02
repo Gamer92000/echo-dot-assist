@@ -91,6 +91,7 @@
 #include "sound.h"
 #include "whisper.h"
 #include "settings.h"
+#include "saystrip.h"
 #include "sources.h"
 #include "stopcheck.h"
 #include "update.h"
@@ -3697,7 +3698,11 @@ int core_transcript(const char *text)
                                            "rispondi", "rispondere", "accetta", "accetta la chiamata",
                                            "opnemen", "neem op", "aannemen", "neem aan", "beantwoorden",
                                            "răspunde", "răspunde la apel", "preia apelul", "acceptă apelul" };
-    char w[64], k[64], kw[64];
+    char w[64], k[64], kw[64], stripped[1024];
+    if (saystrip_apply(text, stripped, sizeof stripped)) {
+        if (strcmp(stripped, text)) LOGT_PRIVATE(LOG_REQUESTS, "transcript: system data removed, \"%s\"\n", stripped);
+        text = stripped;
+    }
     size_t n = fold(text, w, sizeof w);
     wake_phrase_bare(kw, sizeof kw);                                /* "Echo", not "Echo (de-DE)" */
     size_t m = fold(kw, k, sizeof k);                               /* "Alexa, stop" with the wake word sent too */
