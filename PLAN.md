@@ -8740,3 +8740,17 @@ setting that is there at 4-7 % of the looks, the new one at none.
       or a saved name.
 - [ ] Voice profiles with a released plugin: Speaker ID 0.4.0, the newest listed, has no `enroll_N`.
 - [ ] Not tried on an Echo.
+
+## Added text in a transcript before "stop", "answer" and "hang up" (2027-01-02, issue #467)
+
+- [x] Setting `transcript_strip` (Voice › Requests, empty, exported, page only; text setting `S_TEXT` in settings.c,
+      `saystrip.c`): a POSIX extended regular expression (regcomp REG_EXTENDED) whose matches are removed from the
+      transcript in `core_transcript` before the wake phrase and `fold()`. A speaker-recognition proxy's
+      `Answer [Recognized speaker: Johannes (role: Admin), confidence 81.5%.]` becomes `Answer` again; what Home
+      Assistant receives and the screen shows stay as they came.
+- [x] The pattern is validated when set (`/api/set`, the page, import and state/config, `settings_load`), up to 120
+      characters, no control characters. The log (with requests detail) says `transcript: system data removed, "..."`.
+- [x] Tests: `make unit-saystrip` (matches, empty matches, anchors, buffer cut, refusals), `tests/fake_ha_transcript_strip.py`
+      (page, invalid refused, a ringing timer stopped by `Stop [Recognized speaker: ...]` with the pattern set, a question
+      still a question, cleared, export/import, restart).
+- [ ] Not tried on an Echo with a real speaker-recognition proxy yet.

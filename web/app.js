@@ -229,7 +229,7 @@ const MOVED = { plugins: 'plugins', plugins_community: 'plugins', light_band: 's
 // last, in a card of its own, so nothing is ever lost from the page
 const LAYOUT = {
   voice: [['Microphone', 'mic_level', 'noise_reduction'], ['Mute', 'mute', 'do_not_disturb'], ['Wake sound', 'wake_sound', 'wake_sound_removal'],
-          ['Requests', 'wake_word_in_request', 'end_of_request', 'stop_ends_listening', 'stop_check'], ['Calls', 'answer_by_voice'], ['Action button', 'multi_press', 'button_reset'], ['Timers', 'timer_ring', 'timer_sound', 'timer_stop_any', 'timer_stop_from_others']],
+          ['Requests', 'wake_word_in_request', 'end_of_request', 'stop_ends_listening', 'stop_check', 'transcript_strip'], ['Calls', 'answer_by_voice'], ['Action button', 'multi_press', 'button_reset'], ['Timers', 'timer_ring', 'timer_sound', 'timer_stop_any', 'timer_stop_from_others']],
   wake: [['Engine', 'wake_engine'], ['How it hears you', 'speech_language', 'wake_word_adaptation']],
   lights: [['Brightness', 'led_auto_brightness', 'led_brightness'], ['Position', 'ring_rotation', 'light_band'], ['Connection', 'offline_ring'], ['Clock display', 'clock_display', 'clock_auto_brightness', 'clock_darkest', 'clock_brightness', 'clock_face', 'clock_12h', 'clock_timers'], ['Live from Home Assistant', 'ring_live'], ['Screen', ...BRIGHTNESS]],
 };
@@ -260,6 +260,7 @@ const HELP = {
   button_reset: { help: 'Holding the action button for 10 seconds resets the Echo: its settings, its Wi-Fi and Home Assistant\'s key are gone, with a warning on the ring from 5 seconds on. Switch this off where children or guests reach the button. Holding it then shows no warning and resets nothing, and Amazon\'s own reset, at 21 seconds, is stopped too (within about 10 seconds of the switch). Short presses and Home Assistant\'s "Button" event stay as they are. You can still reset the Echo from Home Assistant ("Factory reset") and on this page (System). Keep in mind: an Echo that lost its Wi-Fi is reached by neither, and the button no longer resets it. After ten minutes without a network you can give it a new one from a phone instead, with a short press of the action button. On by default.' },
   stop_ends_listening: { help: 'Makes "<wake word>, stop" mean "be quiet". An Echo that woke up by mistake (the TV, someone talking in the room) listens for up to 15 seconds, and Home Assistant carries out whatever it heard. With this on, "<wake word>, stop" ends that at once: the Echo stops listening and nothing of it reaches Home Assistant, and when it hears both words together it does not start at all. A ringing timer, a reply, a Drop In call and music on this Echo stop as before. The cost: "<wake word>, stop the timer" no longer reaches Home Assistant (say "<wake word>, cancel the timer"), media Home Assistant plays elsewhere is paused with "<wake word>, pause" instead, and now and then the engine hears "stop" in a short command (about 2 in 350): that command is lost, say it again. Off by default.' },
   stop_check: { help: 'Amazon\'s wake word models also listen for "stop" right after the wake word, and act on it on the Echo itself: music pauses, a ringing timer, a reply or a call ends. They sometimes hear it in commands nobody said it in; the German "Alexa" model does so often ("Alexa, lauter" paused the music). With this on, the Echo only takes it for "stop" when your voice ended right after it (stop is one word): a request that goes on goes to Home Assistant as any other. With the German "Alexa" model the "stop" also has to be a clear one; one the model is unsure of is left to Home Assistant\'s speech-to-text, which stops on "stop" alone. This needs no speech-to-text and adds well under a second. A ringing timer stops at once either way. Off: every "stop" the model hears counts at once, as before. On by default.' },
+  transcript_strip: { placeholder: 'e.g. [[:space:]]*\\[Recognized speaker:.*', help: 'Text that Home Assistant adds to what you said, removed before the Echo looks for "stop", "hang up" and "answer" in the transcript. A speaker-recognition proxy may append who spoke ("Answer [Recognized speaker: Johannes, confidence 81.5%.]"); without this, the Echo sees a whole sentence and does not match "Answer". Give an extended regular expression (POSIX): every part it matches is taken out. For that example, [[:space:]]*\\[Recognized speaker:.* removes the note and the space before it, so "Answer" is matched again. What Home Assistant receives and the screen shows stay as they came. Home Assistant\'s own speech-to-text errors cannot be fixed here, and a pattern that matches normal words would break those commands. Empty (the default): nothing removed. Exported with the settings; Home Assistant has no entity for it.' },
   answer_by_voice: { help: 'Lets you answer a ringing call by saying "<wake word>, answer" (or "pick up"; "abnehmen", "décroche", "contesta", "rispondi", "opnemen", "răspunde") to this Echo, besides the action button and the screen. Phone calls over Bluetooth answer that way anyway; this is for Drop In with "After the action button" and for plugins\' calls, which otherwise connect only by a touch, so that nobody can listen into a room where nobody is. Only a request this Echo\'s own wake word began counts, never one Home Assistant opened (a question back, an announcement that listens, Home Assistant\'s own wake word). What it costs: Home Assistant turns speech into the words, so with this on a Home Assistant that put "answer" into such a request could answer the call, and so could a TV that says the wake word and "answer" while it rings. Say it to the Echo that rings: if another Echo takes the wake word, nothing is answered. Off by default; Home Assistant has no switch for it.' },
   timer_stop_any: { help: 'While a timer rings, whatever you say after the wake word stops it. That goes for any language and however you put it ("Alexa, stop the timer", "Alexa, Ruhe"). Without it only "stop" does, and "stop the timer" goes to Home Assistant, which has forgotten the finished timer and says none is running. The cost: a question during a ring ("how long is left on the pasta timer?") is not answered, it only stops the ring. Off by default.' },
   equalizer_bass: { ha: true }, equalizer_mid: { ha: true }, equalizer_treble: { ha: true },
@@ -521,6 +522,7 @@ const SUB = {
   end_of_request: 'A request ends when you stop, not when the room is quiet',
   stop_ends_listening: '"<wake word>, stop" cancels a false wake',
   stop_check: 'Stop counts only when said alone',
+  transcript_strip: 'Text to remove from what was said before matching "stop", "answer"',
   answer_by_voice: '"<wake word>, answer" picks up a Drop In or a plugin\'s call',
   multi_press: 'Press twice for next, three times for previous',
   button_reset: 'Held for 10 seconds, the button erases the Echo',
@@ -646,7 +648,7 @@ const CHOICE_NAMES = {
 };
 CHOICE_NAMES.date_language = { ...CHOICE_NAMES.speech_language, auto: 'Same as Language you speak' };
 const settingValueIndex = (name) => { const s = state.settings.find((x) => x.name === name); return s ? s.value : -1; };
-const settingValue = (name) => { const s = state.settings.find((x) => x.name === name); return s ? (s.type === 'choice' ? s.choices[s.value] : s.value) : undefined; };
+const settingValue = (name) => { const s = state.settings.find((x) => x.name === name); return s ? (s.type === 'choice' ? s.choices[s.value] : s.type === 'text' ? s.text : s.value) : undefined; };
 const label = (s) => { const t = s.label.replace(/ \(experimental\)$/, '').replace(/^Equalizer /, '').replace(' with other Echos', ''); return t[0].toUpperCase() + t.slice(1); };
 const fmt = (s, v) => {
   if (s.name === 'timer_ring') return !v ? 'until stopped' : v < 60 ? `${v} s` : `${Math.floor(v / 60)} min${v % 60 ? ` ${v % 60} s` : ''}`;
@@ -1243,6 +1245,11 @@ function control(s, prefix = 's-') {
       set(s.name, v);
     } });
     return { el: h('label', { class: 'switch' }, i, h('span')), update: (x) => { i.checked = !!x.value; } };
+  }
+  if (s.type === 'text') {
+    const i = h('input', { type: 'text', id, value: s.text || '', maxlength: '120', autocomplete: 'off', spellcheck: 'false',
+      placeholder: (HELP[s.name] || {}).placeholder || '', onchange: () => set(s.name, i.value) });
+    return { el: i, update: (x) => { if (document.activeElement !== i) i.value = x.text || ''; } };
   }
   if (s.type === 'int') {
     const r = h('input', { type: 'range', id, min: String(s.min), max: String(s.max), step: String((HELP[s.name] || {}).step || 1) });
@@ -2795,6 +2802,7 @@ function pretty(name, raw) {
   const s = metaOf(name);
   if (!s) return raw;
   if (s.type === 'bool') return raw === 'on' ? 'On' : 'Off';
+  if (s.type === 'text') return raw || '—';
   if (s.type === 'choice') return act((CHOICE_NAMES[name] || {})[raw] || raw);
   return fmt(s, +raw);
 }

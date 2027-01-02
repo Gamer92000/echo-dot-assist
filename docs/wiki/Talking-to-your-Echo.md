@@ -236,6 +236,18 @@ once, false ones included. With **Requests and wake words in detail** on, the lo
 said`, `stop: the voice went on past 750 ms: a request, not a stop`, or `stop: alexa-de-DE scored it ..., under
 0.70: not acted on, the transcript decides`.
 
+### Removing added text before "stop", "answer" and "hang up"
+
+**Voice › Requests › Remove from the transcript**, empty by default. Home Assistant's speech-to-text usually passes
+your words as you said them, but a speaker-recognition proxy can append who spoke, for example
+`Answer [Recognized speaker: Johannes (role: Admin), confidence 81.5%.]`. The Echo then sees a whole sentence and does
+not take "Answer" (or "Stop", "Hang up") for the word it acts on itself. Give an extended regular expression (POSIX)
+whose matches are removed before the Echo compares them: for that example,
+`[[:space:]]*\[(Recognized|Speaker not recognized).*` takes the note and the space before it out, leaving "Answer".
+What Home Assistant is sent and the screen shows stay as they came. An invalid pattern is refused, with the reason.
+Empty: nothing is removed. The value is in the settings file and copies with Compare & copy; Home Assistant has no
+entity for it.
+
 ### "Alexa, stop" ends listening
 
 **Voice › Requests › Stop after the wake word ends listening**, off by default, ESPHome only. For an Echo that wakes

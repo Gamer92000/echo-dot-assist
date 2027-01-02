@@ -6,7 +6,7 @@
 #define SETTINGS_H
 #include <stddef.h>
 
-enum stype { S_BOOL, S_INT, S_CHOICE };
+enum stype { S_BOOL, S_INT, S_CHOICE, S_TEXT };
 
 struct setting {
     const char *name, *label, *group, *unit;
@@ -53,7 +53,8 @@ const struct setting *settings_at(int i);               /* of the list settings_
 const struct setting *settings_find(const char *name);  /* any thread */
 int  settings_min(const struct setting *s);                     /* S_INT: s->min, or below 0 where the speaker gain goes down */
 int  settings_max(const struct setting *s);                     /* S_INT: s->max, or less where this Echo has less */
-int  settings_get(const struct setting *s);                     /* S_CHOICE: the index */
+int  settings_get(const struct setting *s);                     /* S_CHOICE: the index; S_TEXT: always 0 (format() reads the string) */
+const char *settings_text_of(const struct setting *s);          /* S_TEXT: the value as a string ("" otherwise) */
 int  settings_choices(const struct setting *s, const char *const **names);   /* S_CHOICE: count and the value names */
 /* Set from text ("on"/"off"/"1"/"0", a number, a choice's value name).  0 ok, -1 unknown or out of range: err says why.
  * Saves, and has the protocol show it (proto->settings_changed). */
