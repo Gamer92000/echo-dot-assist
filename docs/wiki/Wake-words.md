@@ -67,6 +67,8 @@ the same time, as a Home Assistant Voice Preview Edition does. ESPHome connectio
   page marks the second one, and its **Use** button goes back to one word.
 - **"No wake word"** in "Wake word 2" goes back to one word.
 - The action button starts the first word's assistant.
+- Each word can have its own tone: the **Wake sound** select is the first word's, **Wake sound 2** the second's
+  (Same as Wake sound, Off, On or Automatic). So one word can play the tone while the other stays silent.
 - With [several Echos](Several-Echos.md) each word is settled on its own, and "Alexa, stop" works after either word.
 
 **What it costs:** the second word runs a second copy of its engine all the time. With Amazon's engine that is a

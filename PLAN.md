@@ -8740,3 +8740,12 @@ setting that is there at 4-7 % of the looks, the new one at none.
       or a saved name.
 - [ ] Voice profiles with a released plugin: Speaker ID 0.4.0, the newest listed, has no `enroll_N`.
 - [ ] Not tried on an Echo.
+
+## A wake sound of its own for Wake word 2 (2027-01-02, issue #503)
+
+- [x] Setting `wake_sound_2` (same, off, on, auto; same by default follows `wake_sound`), exported, on the page and
+      Home Assistant's select "Wake sound 2".  `wake_sound_word` uses the slot's setting for Off/On/Auto, and the
+      Automatic wait (`wake_sound_run`) follows the run's word; the first word and the button/remote wake keep `wake_sound`.
+- [x] `tests/fake_ha_wake_sound_2.py`: both words listening, each setting's tone per word, Automatic per word,
+      the select and its saved value.
+- [ ] Not tried on an Echo.
