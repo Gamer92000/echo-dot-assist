@@ -8750,6 +8750,11 @@ setting that is there at 4-7 % of the looks, the new one at none.
       again once that is over.
 - [x] The service file is one for every service, so the note must not break it.  Escaped it takes up to 480 bytes: with a
       512 byte buffer 70 quotes cut the XML inside a tag.  Bytes that are no UTF-8 are left out of a note
-      (`note_clean`).  One writer of the file at a time (`mdns_refresh`).
-- [x] `tests/fake_ma_sendspin.py` `note_name` against aiosendspin 9.1.1, 10.2.1 and 14.0.0; `tests/fake_web.py`.
-- [ ] Not tried on an Echo with Music Assistant; how long music pauses when the note changes while it plays is not measured.
+      (`note_clean`).  One writer of the file at a time (`mdns_refresh`), and `have_key` never 0 while the key is read.
+- [x] A note changed in the moment before a server starts to pair cuts that attempt off: the Echo cannot tell such a server
+      from one that waits, and aiosendspin 10.2.1 and 14.0.0 do not dial back then (9.1.1 does).  So a server
+      sent away for a new name is expected (`server_known`): gone for 30 s, the mDNS records are announced anew.  The pairing is to be started again.
+- [x] Changed while music plays (the PC build, 4 runs each against 9.1.1, 10.2.1 and 14.0.0): the player back with its role
+      after 2.3 s, in 2 of the 12 runs 4.3 s, and the stream goes on.
+- [x] `tests/fake_ma_sendspin.py` `note_name`, `note_gone` against aiosendspin 9.1.1, 10.2.1 and 14.0.0; `tests/fake_web.py`.
+- [ ] Not tried on an Echo with Music Assistant.

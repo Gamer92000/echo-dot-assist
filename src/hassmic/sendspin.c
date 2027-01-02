@@ -438,7 +438,8 @@ static struct record records[MAX_RECORDS]; static int n_records;
 static uint8_t sentinel_psk[32], pairing_psk[32];
 static atomic_int unpaired_ok;         /* unpaired access (Sentinel PSK) allowed; state file sendspin.unpaired, default off */
 static char last_playback_server[48];
-static atomic_int server_known;        /* a server held the player role here (this run, or played here before) */
+static atomic_int server_known;        /* a server held the player role here (this run, or played here before), or
+                                         * was sent away to read a new name (name_check) */
 
 static void state_path(char *out, size_t n, const char *name) { snprintf(out, n, "%s/%s", state_dir, name); }
 
@@ -612,7 +613,8 @@ struct session {
     struct ws ws; struct noise_cs tx, rx; pthread_mutex_t send_lock;
     uint8_t server_pub[32], hs_hash[32], new_psk[32]; char server_id[48]; int psk_cat;
     int spec;                          /* the server speaks spec 1.0 (aiosendspin 10.x), else 9.1.1's dialect */
-    int activated, admitted, rank, player_active, controller_active, state_sent, available_sent, pairing, closing; long long activated_at;
+    int admitted, rank, player_active, controller_active, state_sent, available_sent; long long activated_at;
+    atomic_int activated, pairing, closing;      /* written by the session's thread, read by others too (name_check) */
     _Atomic long long rx_at;           /* raw_us() of the last message read (arbitrate's question: is it alive?) */
     atomic_int probe;                  /* arbitrate asks: send client/time now, not after the nap */
     int pairing_index;                 /* pairing server/activates since the last Noise handshake (1.0: in client/pair-init) */
@@ -847,13 +849,16 @@ static void goodbye(struct session *s, const char *reason)
 
 /* The server knows this player by another name than it has now (the owner's note changed since our client/hello): a
  * goodbye, and it dials back and reads the new one.  Not before the first server/activate or while it pairs: asked
- * again there, as each ends (on_json).  adm_lock held */
+ * again there, as each ends (on_json).  A server about to pair cannot be told from one that waits: cut off there, it
+ * may not dial back (aiosendspin 10.2.1 and 14.0.0 take it for the end of the pairing), only once it finds the service
+ * anew.  So it is expected from here on, as one that played here: gone for 30 s, root announces the records again
+ * (netaddr.c).  adm_lock held */
 static void name_check(struct session *s)
 {
     char now[sizeof s->hello_name];
     if (!s->activated || s->pairing || s->closing) return;
     web_sendspin_name(now, sizeof now);
-    if (strcmp(now, s->hello_name)) goodbye(s, "restart");
+    if (strcmp(now, s->hello_name)) { atomic_store(&server_known, 1); goodbye(s, "restart"); }
 }
 
 static void meta_tick(struct session *s);
@@ -1608,8 +1613,9 @@ void sendspin_name_changed(void)
 
 void sendspin_init(void) { load_identity(); }
 
-/* netaddr.c: while a server that played here is not connected, root announces the mDNS records again (issue #28).  A
- * server the operator removed for good keeps that going, at most every 30 min. */
+/* netaddr.c: while a server that played here (or was sent away for a new name, name_check) is not connected, root
+ * announces the mDNS records again (issue #28).  A server the operator removed for good keeps that going, at most every
+ * 30 min. */
 int sendspin_linked(void) { pthread_mutex_lock(&adm_lock); int up = admitted != NULL; pthread_mutex_unlock(&adm_lock); return up; }
 int sendspin_expected(void) { return atomic_load(&server_known); }
 

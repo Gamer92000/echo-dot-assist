@@ -382,10 +382,10 @@ async def note_name(env, state):
     # ESPHome identity (node, friendly name) stays.
     open(os.path.join(state, "sendspin.unpaired"), "w").write("1")
     port, http, web, srv = 16992, 16993, 16994, 16995
-    mdns = os.path.join(state, "mdns.service")
+    mdns, slow = os.path.join(state, "mdns.service"), os.path.join(state, "mdns.slow")
     with open(mdns, "w") as f:                       # what root's main.sh writes at boot (-S)
         subprocess.run([f"{ROOT}/build/hassmic-host", "-P", "esphome", "-S"], env=env, stdout=f, check=True)
-    proc, log = player(state, port, http, dict(env, HASSMIC_MDNS_FILE=mdns), web=web)
+    proc, log = player(state, port, http, dict(env, HASSMIC_MDNS_FILE=mdns, HASSMIC_MDNS_DELAY=f"1000:{slow}"), web=web)
     page = Browser(web)
     fixed = page.hello["name"]
     gate = (asyncio.Event(), asyncio.Event()); gate[1].set(); activate_gates[port] = gate
@@ -431,13 +431,35 @@ async def note_name(env, state):
                                              and c.info.name == fixed, 25),
               f"note cleared: the reconnect brings the fixed name back ({server.get_client(cid).info.name if server.get_client(cid) and server.get_client(cid).info_or_none else None!r})")
         check(f"<txt-record>name={fixed}</txt-record>" in open(mdns).read(), "and the mDNS TXT record with it")
-        # several at once: the file ends up with the note that stands
-        base = page.ctr; page.ctr += 8                # (the counters given out here: the threads would race for them)
-        await asyncio.gather(*(asyncio.to_thread(page.call, "POST", "/api/note", f"Room {i}".encode(), ctr=base + 1 + i) for i in range(8)))
-        kept = open(os.path.join(state, "note")).read().strip()
-        check(txt() == [kept] and kept.startswith("Room "), f"eight notes at once: file and mDNS agree ({kept!r}, {txt()})")
+        # one writer of the file at a time: the first one held between reading the note and putting its file in place,
+        # a second note saved meanwhile is still the one the file ends up with
+        open(slow, "w").close()
+        first = asyncio.create_task(asyncio.to_thread(page.call, "POST", "/api/note", b"Hall"))
+        held = await until(lambda: not os.path.exists(slow), 10)
+        r = await asyncio.to_thread(page.call, "POST", "/api/note", b"Porch"); await first
+        check(held and r[0] == 200 and txt() == ["Porch"], f"a slow writer of the mDNS file does not put an older note over a newer one ({txt()})")
     finally:
         gate[1].set(); proc.terminate(); await server.close()
+
+
+async def note_gone(env, state):
+    # ---- a server that never had the player role (it waits for a pairing) is sent away by a new note and does not dial
+    # back, as 10.2.1 and 14.0.0 when that cut its pairing off: it is expected all the same, the records announced again
+    port, http, web, srv = 16996, 16997, 16998, 16999
+    proc, log = player(state, port, http, env, web=web)          # unpaired access off: the default
+    page = Browser(web); again = "announced again (no Sendspin server"
+    check(await asyncio.to_thread(page.login_with_button, proc), "note, server gone: settings page logged in")
+    server = server_of(asyncio.get_running_loop(), Identity.generate(), "fake-ma", InMemoryServerPairingStore())
+    try:
+        await server.start_server(port=srv, discover_clients=False)
+        dial(server, f"ws://127.0.0.1:{port}/sendspin", again=False)
+        up = await until(lambda: "no role yet" in log(), 15)
+        r = await asyncio.to_thread(page.call, "POST", "/api/note", b"Kitchen"); await server.close()
+        closed = await until(lambda: "sendspin: session closed" in log(), 5)
+        check(up and r[0] == 200 and closed and again not in log().split("session closed")[0] and await until(lambda: again in log(), 15),
+              "a waiting server sent away by a new note and gone: the mDNS records are announced again")
+    finally:
+        proc.terminate(); await server.close()
 
 
 CHECK_QUIET, CHECK_VOICE, CHECK_TAIL = 2.0, 6.0, 2.0      # the capture of stop_checked, looped: s
@@ -866,7 +888,7 @@ async def main():
         return lines
     parts = [part(paired), part(server_restart), part(unpaired_off), part(unpaired_switch), part(stop_music),
              part(lambda env, state: stop_music(env, state, quiet=True)), part(stop_checked),
-             part(lambda env, state: stop_checked(env, state, "off")), part(lambda env, state: stop_checked(env, state, "low")), part(stale_link), part(same_key), part(note_name)] + ([part(multichannel)] if V14 else [])
+             part(lambda env, state: stop_checked(env, state, "off")), part(lambda env, state: stop_checked(env, state, "low")), part(stale_link), part(same_key), part(note_name), part(note_gone)] + ([part(multichannel)] if V14 else [])
     for lines in await asyncio.gather(*parts):
         print("\n".join(lines))
     print("FAILED" if check.failed else "all good")

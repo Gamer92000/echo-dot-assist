@@ -432,7 +432,8 @@ static const char *mac_plain(void)      /* "aabbccddeeff": mDNS and the Noise se
 /* ---------------------------------------------------------------- encryption key (see top) */
 
 #define NOISE_NAME "Noise_NNpsk0_25519_ChaChaPoly_SHA256"
-static uint8_t api_key[32]; static int have_key, key_read;      /* lock held; key_read: the file was looked at */
+static uint8_t api_key[32]; static int key_read;                /* lock held; key_read: the file was looked at */
+static atomic_int have_key;             /* written with the lock held; the mDNS file's writer reads it without */
 
 static const char *key_path(void)
 {
@@ -443,12 +444,16 @@ static const char *key_path(void)
 
 static void key_load(void)
 {
-    char t[128] = ""; FILE *f = fopen(key_path(), "r");
-    have_key = 0; key_read = 1;
-    if (!f) return;
-    if (fgets(t, sizeof t, f) && b64_decode(t, strcspn(t, "\r\n"), api_key, sizeof api_key) == 32) have_key = 1;
-    else fprintf(stderr, "encryption: %s is not a key, ignored\n", key_path());
-    fclose(f);
+    /* have_key only once it is known: read again at the first client (serve), it was 0 for a moment, and a note saved
+     * just then wrote an mDNS file that says the Echo has no key */
+    char t[128] = ""; uint8_t raw[32]; int k = 0; FILE *f = fopen(key_path(), "r");
+    key_read = 1;
+    if (f) {
+        if (fgets(t, sizeof t, f) && b64_decode(t, strcspn(t, "\r\n"), raw, sizeof raw) == 32) { memcpy(api_key, raw, 32); k = 1; }
+        else fprintf(stderr, "encryption: %s is not a key, ignored\n", key_path());
+        fclose(f);
+    }
+    have_key = k;
 }
 
 static void print_mdns_to(FILE *f)
@@ -472,17 +477,19 @@ static void print_mdns(void) { key_load(); print_mdns_to(stdout); }
  * Zigbee coordinator's port is open, or the owner's note (avahi notices).  -1: it could not be written.
  * One writer at a time, what it says read under the lock: whoever changed something writes after the change, so the
  * last file in place has every change in it, whichever thread wrote it.  Taken with core_lock held (key_set) or not:
- * nothing under it takes core_lock */
+ * nothing under it takes core_lock.  HASSMIC_MDNS_DELAY=<ms>:<file> (tests): while that file is there, the next writer
+ * takes it away and waits that long between reading the state and putting its file in place */
 static int mdns_refresh(void)
 {
     static pthread_mutex_t mdns_lk = PTHREAD_MUTEX_INITIALIZER;
-    const char *path = getenv("HASSMIC_MDNS_FILE"); struct statefile s; int rc = -1;
+    const char *path = getenv("HASSMIC_MDNS_FILE"), *slow = getenv("HASSMIC_MDNS_DELAY"); struct statefile s; int rc = -1;
     if (!path) path = MDNS_FILE;
     if (access(path, F_OK)) return 0;
     pthread_mutex_lock(&mdns_lk);
     if (!statefile_open(&s, path, 0644)) {
         fchmod(fileno(s.f), 0644);                  /* avahi reads it: past hassmic's umask */
         print_mdns_to(s.f);
+        if (slow && strchr(slow, ':') && !unlink(strchr(slow, ':') + 1)) usleep((useconds_t)atoi(slow) * 1000);
         rc = statefile_commit(&s) ? -1 : 0;
     }
     pthread_mutex_unlock(&mdns_lk);
