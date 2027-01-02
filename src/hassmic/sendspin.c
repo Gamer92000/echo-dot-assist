@@ -59,6 +59,7 @@
 #include "ws.h"
 #include "statefile.h"
 #include "json.h"
+#include "web.h"
 #define DR_FLAC_IMPLEMENTATION
 #define DR_FLAC_NO_STDIO
 #define DR_FLAC_NO_OGG
@@ -437,7 +438,8 @@ static struct record records[MAX_RECORDS]; static int n_records;
 static uint8_t sentinel_psk[32], pairing_psk[32];
 static atomic_int unpaired_ok;         /* unpaired access (Sentinel PSK) allowed; state file sendspin.unpaired, default off */
 static char last_playback_server[48];
-static atomic_int server_known;        /* a server held the player role here (this run, or played here before) */
+static atomic_int server_known;        /* a server held the player role here (this run, or played here before), or
+                                         * was sent away to read a new name (name_check) */
 
 static void state_path(char *out, size_t n, const char *name) { snprintf(out, n, "%s/%s", state_dir, name); }
 
@@ -611,7 +613,8 @@ struct session {
     struct ws ws; struct noise_cs tx, rx; pthread_mutex_t send_lock;
     uint8_t server_pub[32], hs_hash[32], new_psk[32]; char server_id[48]; int psk_cat;
     int spec;                          /* the server speaks spec 1.0 (aiosendspin 10.x), else 9.1.1's dialect */
-    int activated, admitted, rank, player_active, controller_active, state_sent, available_sent, pairing, closing; long long activated_at;
+    int admitted, rank, player_active, controller_active, state_sent, available_sent; long long activated_at;
+    atomic_int activated, pairing, closing;      /* written by the session's thread, read by others too (name_check) */
     _Atomic long long rx_at;           /* raw_us() of the last message read (arbitrate's question: is it alive?) */
     atomic_int probe;                  /* arbitrate asks: send client/time now, not after the nap */
     int pairing_index;                 /* pairing server/activates since the last Noise handshake (1.0: in client/pair-init) */
@@ -631,6 +634,7 @@ struct session {
      * until meta_at; meta_lock: these and the m_ fields above (the session's thread and the time thread) */
     pthread_mutex_t meta_lock; char *meta_due; long long meta_at;
     int meta_role, art_role;                         /* metadata@v1, artwork@v1 active: their state goes with them */
+    char hello_name[NOTE_MAX + 128];                 /* the name its last client/hello carried (adm_lock) */
 };
 
 /* At most one admitted connection; the others are provisional until their first server/activate decides. */
@@ -841,6 +845,20 @@ static void goodbye(struct session *s, const char *reason)
 {
     send_json(s, "{\"type\":\"client/goodbye\",\"payload\":{\"reason\":\"%s\"}}", reason);
     s->closing = 1; shutdown(s->ws.fd, SHUT_RDWR);
+}
+
+/* The server knows this player by another name than it has now (the owner's note changed since our client/hello): a
+ * goodbye, and it dials back and reads the new one.  Not before the first server/activate or while it pairs: asked
+ * again there, as each ends (on_json).  A server about to pair cannot be told from one that waits: cut off there, it
+ * may not dial back (aiosendspin 10.2.1 and 14.0.0 take it for the end of the pairing), only once it finds the service
+ * anew.  So it is expected from here on, as one that played here: gone for 30 s, root announces the records again
+ * (netaddr.c).  adm_lock held */
+static void name_check(struct session *s)
+{
+    char now[sizeof s->hello_name];
+    if (!s->activated || s->pairing || s->closing) return;
+    web_sendspin_name(now, sizeof now);
+    if (strcmp(now, s->hello_name)) { atomic_store(&server_known, 1); goodbye(s, "restart"); }
 }
 
 static void meta_tick(struct session *s);
@@ -1144,11 +1162,15 @@ static void on_json(struct session *s, char *j, long long t_recv)
          * asks for it again after a re-handshake, before its server/activate (1.0 does not ask).  A model with a screen
          * also takes the track's metadata and its cover (screen.h). */
         int scr = screen_present();
-        send_json_forced(s, NULL, "{\"type\":\"client/hello\",\"payload\":{\"name\":\"%s\",\"device_info\":{\"product_name\":\"%s\","
+        char name[NOTE_MAX * 6 + 16], raw[NOTE_MAX + 128];
+        web_sendspin_name(raw, sizeof raw);
+        pthread_mutex_lock(&adm_lock); snprintf(s->hello_name, sizeof s->hello_name, "%s", raw); pthread_mutex_unlock(&adm_lock);
+        if (json_esc(name, sizeof name, raw) < 0) snprintf(name, sizeof name, "\"\"");
+        send_json_forced(s, NULL, "{\"type\":\"client/hello\",\"payload\":{\"name\":%s,\"device_info\":{\"product_name\":\"%s\","
                      "\"manufacturer\":\"Amazon\",\"software_version\":\"" VERSION "\"},\"supported_roles\":[\"player@v1\",\"controller@v1\"%s],"
                      "\"player@v1_support\":{\"supported_formats\":[%s],\"buffer_capacity\":%u%s},%s"
                      "\"supported_pair_methods\":%s,\"unpaired_access\":{\"enabled\":%s}}}",
-                  core_name, board.product, scr ? ",\"metadata@v1\",\"artwork@v1\"" : "", formats_json(), BUFFER_CAPACITY,
+                  name, board.product, scr ? ",\"metadata@v1\",\"artwork@v1\"" : "", formats_json(), BUFFER_CAPACITY,
                   s->spec ? "" : ",\"supported_commands\":[\"volume\",\"mute\"]",
                   scr && !s->spec ? "\"artwork@v1_support\":{\"channels\":[{\"source\":\"album\",\"format\":\"jpeg\",\"media_width\":400,\"media_height\":400}]}," : "",
                   s->spec ? "{\"pairing_psk\":{\"locations\":[\"device\"]}}" : "[{\"method\":\"pairing_psk\",\"locations\":[\"device\"]}]",
@@ -1220,10 +1242,12 @@ static void on_json(struct session *s, char *j, long long t_recv)
                 send_json(s, "{\"type\":\"pair/abort\",\"payload\":{\"reason\":\"method_not_supported\"}}");
             }
         }
+        pthread_mutex_lock(&adm_lock); name_check(s); pthread_mutex_unlock(&adm_lock);
     } else if (!strcmp(type, "server/pair-finalize")) {
         if (s->pairing) { record_put(s->new_psk, s->server_id); s->pairing = 0; fprintf(stderr, "sendspin: paired, long-term key stored\n"); }
     } else if (!strcmp(type, "pair/abort")) {
         js_str(j, "reason", str, sizeof str); log_private("sendspin: pairing aborted by the server: %s", str); s->pairing = 0;
+        pthread_mutex_lock(&adm_lock); name_check(s); pthread_mutex_unlock(&adm_lock);
     } else if (!strcmp(type, "server/unpair")) {
         if (s->psk_cat == PSK_LONGTERM) { fprintf(stderr, "sendspin: unpaired by the server\n"); record_drop(s->server_id); goodbye(s, "unpaired"); }
     } else if (!s->admitted) {
@@ -1559,16 +1583,39 @@ static void load_identity(void)
     mass_self_changed();                                /* the client id (and a set's) known now: the players asked again */
 }
 
+/* XML text escaped for avahi's service file: the note is the owner's own words */
+static void xml_esc(char *out, size_t cap, const char *s)
+{
+    size_t o = 0;
+    for (; *s && o + 6 < cap; s++) {
+        const char *r = *s == '&' ? "&amp;" : *s == '<' ? "&lt;" : *s == '>' ? "&gt;" : *s == '"' ? "&quot;" : *s == '\'' ? "&apos;" : NULL;
+        if (r) { size_t l = strlen(r); memcpy(out + o, r, l); o += l; }
+        else out[o++] = *s;
+    }
+    out[o] = 0;
+}
+
 void sendspin_mdns(int p, char *out, size_t outsz)
 {
+    char raw[NOTE_MAX + 128], esc[NOTE_MAX * 6 + 16];
+    web_sendspin_name(raw, sizeof raw);
+    xml_esc(esc, sizeof esc, raw);
     snprintf(out, outsz, "  <service><type>_sendspin._tcp</type><port>%d</port><txt-record>path=/sendspin</txt-record>"
-                         "<txt-record>name=%s</txt-record></service>\n", p, core_name);
+                         "<txt-record>name=%s</txt-record></service>\n", p, esc);
+}
+
+void sendspin_name_changed(void)
+{
+    pthread_mutex_lock(&adm_lock);
+    for (int i = 0; i < 16; i++) if (live[i]) name_check(live[i]);
+    pthread_mutex_unlock(&adm_lock);
 }
 
 void sendspin_init(void) { load_identity(); }
 
-/* netaddr.c: while a server that played here is not connected, root announces the mDNS records again (issue #28).  A
- * server the operator removed for good keeps that going, at most every 30 min. */
+/* netaddr.c: while a server that played here (or was sent away for a new name, name_check) is not connected, root
+ * announces the mDNS records again (issue #28).  A server the operator removed for good keeps that going, at most every
+ * 30 min. */
 int sendspin_linked(void) { pthread_mutex_lock(&adm_lock); int up = admitted != NULL; pthread_mutex_unlock(&adm_lock); return up; }
 int sendspin_expected(void) { return atomic_load(&server_known); }
 

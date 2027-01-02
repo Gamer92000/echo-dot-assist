@@ -382,6 +382,8 @@ async def main():
         check(st == 200 and hello()["note"] == "x" + "ä" * 39, "a long note: cut at 80 bytes, before the character the limit splits")
         b.call("POST", "/api/note", "Küche".encode() + b"\xc3")
         check(hello()["note"] == "Küche", "a body that ends inside a character: that character left out")
+        b.call("POST", "/api/note", b"\xff K\xfcche\xc0\x80 \xed\xa0\x80\xef\xbf\xbf<3\xf0\x9f\x8e\xb5")
+        check(hello()["note"] == "Kche <3\U0001f3b5", f"bytes that are no UTF-8, and what XML forbids: left out ({hello()['note']!r})")
         b.call("POST", "/api/note", "Wohnzimmer, Regal".encode())
         args = proc.args
         proc.terminate(); proc.wait()

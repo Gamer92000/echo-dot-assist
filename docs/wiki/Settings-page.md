@@ -174,6 +174,9 @@ it.
 - If you open the page under a name of your own (a proxy, your router's name for the Echo) or at a VPN's address (such
   as Tailscale's 100.x.x.x), it shows another Echo's note only once you are logged in to that Echo.
 - You can also use it as the [Bluetooth discovery name](Music-from-a-phone.md#pairing-a-phone). This is off by default.
+- Music Assistant (and anything else that speaks Sendspin on your network) shows this Echo under the note, and
+  Home Assistant's music player follows it. With no note they show the fixed model and MAC name. Setting or clearing
+  the note changes it by itself, without a restart; the Echo's node name in Home Assistant and Drop In stay fixed.
 - Up to 80 bytes, one line.
 - Anyone on your network can read it, as they can read the name.
 - It stays with that Echo: it is not in the settings file, and a factory reset removes it.

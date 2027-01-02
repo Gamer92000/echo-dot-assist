@@ -435,7 +435,8 @@ static const char *mac_plain(void)      /* "aabbccddeeff": mDNS and the Noise se
 /* ---------------------------------------------------------------- encryption key (see top) */
 
 #define NOISE_NAME "Noise_NNpsk0_25519_ChaChaPoly_SHA256"
-static uint8_t api_key[32]; static int have_key, key_read;      /* lock held; key_read: the file was looked at */
+static uint8_t api_key[32]; static int key_read;                /* lock held; key_read: the file was looked at */
+static atomic_int have_key;             /* written with the lock held; the mDNS file's writer reads it without */
 
 static const char *key_path(void)
 {
@@ -446,17 +447,21 @@ static const char *key_path(void)
 
 static void key_load(void)
 {
-    char t[128] = ""; FILE *f = fopen(key_path(), "r");
-    have_key = 0; key_read = 1;
-    if (!f) return;
-    if (fgets(t, sizeof t, f) && b64_decode(t, strcspn(t, "\r\n"), api_key, sizeof api_key) == 32) have_key = 1;
-    else fprintf(stderr, "encryption: %s is not a key, ignored\n", key_path());
-    fclose(f);
+    /* have_key only once it is known: read again at the first client (serve), it was 0 for a moment, and a note saved
+     * just then wrote an mDNS file that says the Echo has no key */
+    char t[128] = ""; uint8_t raw[32]; int k = 0; FILE *f = fopen(key_path(), "r");
+    key_read = 1;
+    if (f) {
+        if (fgets(t, sizeof t, f) && b64_decode(t, strcspn(t, "\r\n"), raw, sizeof raw) == 32) { memcpy(api_key, raw, 32); k = 1; }
+        else fprintf(stderr, "encryption: %s is not a key, ignored\n", key_path());
+        fclose(f);
+    }
+    have_key = k;
 }
 
 static void print_mdns_to(FILE *f)
 {
-    char ss[512] = "";
+    char ss[1024] = "";          /* the note in it, XML escaped: up to 6 x NOTE_MAX.  Cut inside, the whole file is no XML */
     if (core_sendspin_port) sendspin_mdns(core_sendspin_port, ss, sizeof ss);
     fprintf(f, "<?xml version=\"1.0\" standalone='no'?>\n<!DOCTYPE service-group SYSTEM \"avahi-service.dtd\">\n"
             "<service-group>\n  <name>%s</name>\n  <service><type>_esphomelib._tcp</type><port>%d</port>\n"
@@ -472,17 +477,33 @@ static void print_mdns(void) { key_load(); print_mdns_to(stdout); }
 
 #define MDNS_FILE "/data/misc/avahi/services/hassmic.service"
 /* The service file main.sh wrote at boot names the encryption state: rewrite it when that changes, or whether the
- * Zigbee coordinator's port is open (avahi notices).  -1: it could not be written */
+ * Zigbee coordinator's port is open, or the owner's note (avahi notices).  -1: it could not be written.
+ * One writer at a time, what it says read under the lock: whoever changed something writes after the change, so the
+ * last file in place has every change in it, whichever thread wrote it.  Taken with core_lock held (key_set) or not:
+ * nothing under it takes core_lock.  HASSMIC_MDNS_DELAY=<ms>:<file> (tests): while that file is there, the next writer
+ * takes it away and waits that long between reading the state and putting its file in place */
 static int mdns_refresh(void)
 {
-    const char *path = getenv("HASSMIC_MDNS_FILE"); struct statefile s;
+    static pthread_mutex_t mdns_lk = PTHREAD_MUTEX_INITIALIZER;
+    const char *path = getenv("HASSMIC_MDNS_FILE"), *slow = getenv("HASSMIC_MDNS_DELAY"); struct statefile s; int rc = -1;
     if (!path) path = MDNS_FILE;
     if (access(path, F_OK)) return 0;
-    if (statefile_open(&s, path, 0644)) { fprintf(stderr, "encryption: cannot update %s\n", path); return -1; }
-    fchmod(fileno(s.f), 0644);                      /* avahi reads it: past hassmic's umask */
-    print_mdns_to(s.f);
-    if (statefile_commit(&s)) { fprintf(stderr, "encryption: cannot update %s\n", path); return -1; }
-    return 0;
+    pthread_mutex_lock(&mdns_lk);
+    if (!statefile_open(&s, path, 0644)) {
+        fchmod(fileno(s.f), 0644);                  /* avahi reads it: past hassmic's umask */
+        print_mdns_to(s.f);
+        if (slow && strchr(slow, ':') && !unlink(strchr(slow, ':') + 1)) usleep((useconds_t)atoi(slow) * 1000);
+        rc = statefile_commit(&s) ? -1 : 0;
+    }
+    pthread_mutex_unlock(&mdns_lk);
+    if (rc) fprintf(stderr, "mDNS: cannot update %s\n", path);
+    return rc;
+}
+int esphome_mdns_refresh(void)          /* no lock held: see core.h */
+{
+    /* before the first client nobody has read the key yet, and the file would say the Echo has none */
+    pthread_mutex_lock(&core_lock); if (!key_read) key_load(); pthread_mutex_unlock(&core_lock);
+    return mdns_refresh();
 }
 
 /* no lock held (radio.c's thread): see core.h */
@@ -495,15 +516,7 @@ int esphome_mdns_check(void)
     if (n <= 0) return 0;                           /* being written */
     b[n] = 0;
     if (!strstr(b, "_zigbee-coordinator._tcp") == !*radio_mdns_service()) return 0;
-    /* before the first client nobody has read the key yet, and the file would say the Echo has none */
-    pthread_mutex_lock(&core_lock); if (!key_read) key_load(); int k = have_key; pthread_mutex_unlock(&core_lock);
-    /* written without the lock (the flash): a key set or cleared meanwhile wrote the file too, and ours may have landed
-     * over it with the state of before */
-    for (;;) {
-        int rc = mdns_refresh(), was = k;
-        pthread_mutex_lock(&core_lock); k = have_key; pthread_mutex_unlock(&core_lock);
-        if (rc || k == was) return rc;
-    }
+    return esphome_mdns_refresh();
 }
 
 /* lock held.  k: base64 as Home Assistant sends it; empty clears.  Returns 1 on success. */

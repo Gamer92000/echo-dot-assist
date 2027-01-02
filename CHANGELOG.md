@@ -10,6 +10,13 @@ What changed for people using the Echo, newest first. Details and measurements a
   the music waits and plays when the request is over. Announcements, replies and media sent while the Echo is thinking
   work as before. Tried on the PC only.
 
+## 2027-01-02 — Music Assistant shows the Echo's note as its name
+
+- **The Echo's note is now its Sendspin player name** (issue #514), in the client name and the `_sendspin._tcp` mDNS
+  record, so Music Assistant and Home Assistant's media player show "Kitchen" instead of "Echo Dot 3 5695c4". With no
+  note the fixed name stays. Setting, editing or clearing the note is picked up without a restart (the player
+  reconnects once). The ESPHome node name and Drop In names are unchanged.
+
 ## 2027-01-01 — An Echo that lost the Wi-Fi tries again by itself
 
 - **An Echo Dot 5 that lost its Wi-Fi stayed away for almost a day, until it was unplugged.** It kept its old network

@@ -8741,6 +8741,24 @@ setting that is there at 4-7 % of the looks, the new one at none.
 - [ ] Voice profiles with a released plugin: Speaker ID 0.4.0, the newest listed, has no `enroll_N`.
 - [ ] Not tried on an Echo.
 
+## The note as the Sendspin player's name (issue #514, PR #524, 2027-01-02)
+
+- [x] `web_sendspin_name`: the note, else the fixed name, in `client/hello` and the `_sendspin._tcp` TXT record; no
+      setting of its own (the note is in the unsigned hello already).  ESPHome's and Drop In's names stay.
+- [x] A change reaches a connected server by `client/goodbye restart`, after which it dials back.  Each session keeps the
+      name its hello carried (`hello_name`, `name_check`): one between its hello and the activate, or pairing, is asked
+      again once that is over.
+- [x] The service file is one for every service, so the note must not break it.  Escaped it takes up to 480 bytes: with a
+      512 byte buffer 70 quotes cut the XML inside a tag.  Bytes that are no UTF-8 are left out of a note
+      (`note_clean`).  One writer of the file at a time (`mdns_refresh`), and `have_key` never 0 while the key is read.
+- [x] A note changed in the moment before a server starts to pair cuts that attempt off: the Echo cannot tell such a server
+      from one that waits, and aiosendspin 10.2.1 and 14.0.0 do not dial back then (9.1.1 does).  So a server
+      sent away for a new name is expected (`server_known`): gone for 30 s, the mDNS records are announced anew.  The pairing is to be started again.
+- [x] Changed while music plays (the PC build, 4 runs each against 9.1.1, 10.2.1 and 14.0.0): the player back with its role
+      after 2.3 s, in 2 of the 12 runs 4.3 s, and the stream goes on.
+- [x] `tests/fake_ma_sendspin.py` `note_name`, `note_gone` against aiosendspin 9.1.1, 10.2.1 and 14.0.0; `tests/fake_web.py`.
+- [ ] Not tried on an Echo with Music Assistant.
+
 ## Media sent while the Echo listens waits (issues #510, #519, 2027-01-02)
 
 - [x] Root cause (both reports): `media_start` called `core_pipeline_finish()` on any `play_media` or announcement that

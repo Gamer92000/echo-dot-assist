@@ -923,7 +923,11 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   it, `state/note`, issue #153: web.c, in the unsigned hello, not exported; the page labels other Echos and Drop In
   peers by theirs (app.js `peerLabel`, screen.c `peer_labels` from the peer's hello), and setting
   `bluetooth_note_name` (off, not exported: anyone in range reads it) makes it the Bluetooth name, `web_bluetooth_name`,
-  live: a2dp.c `class_eir`, improv.c `advertise`, `a2dp_name_changed` wakes the controller's thread); `-n` only for the PC
+  live: a2dp.c `class_eir`, improv.c `advertise`, `a2dp_name_changed` wakes the controller's thread); the note is also
+  the Sendspin player name whenever set, `web_sendspin_name`: sendspin.c's client/hello `name`, the `_sendspin._tcp`
+  TXT `name` (XML escaped; the file is one for every service: `note_clean` keeps whole UTF-8 only), live through
+  `sendspin_name_changed` (a `client/goodbye restart`; `name_check` against each session's `hello_name`) and `core_mdns_refresh`
+  (proto_esphome.c `esphome_mdns_refresh`); `-n` only for the PC
   (no MAC).  Old `state/name`/`state/node` are deleted at start, hassmic.conf `NAME` is ignored.  `state/restart`
   (its text says why: wake word engine), which root's `ota_watch` turns into `stop hassmic; start hassmic`.
   Identify (`POST /api/identify`, HA button `identify`, device class identify): `core_identify` sets `zzz_rainbow`
@@ -1675,7 +1679,8 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   (Linux keeps them, and one held the voice assistant); on a new address, and while the Echo is set up but no client
   is connected (100 s, doubling to 30 min: Home Assistant ignores mDNS while it still holds its old link, 90 s), it
   writes `state/mdns` and root's netwatch restarts avahi (`avahi_start` in `main.sh`).  The same per peer
-  (`struct netaddr_peer`) for a Sendspin server that played here and is gone (30 s first; issue #28: a restarted Music
+  (`struct netaddr_peer`) for a Sendspin server that played here, or was sent away to
+  read a new name (sendspin.c `name_check`), and is gone (30 s first; issue #28: a restarted Music
   Assistant only browses, and its queries may not reach the Echo). Restart: page `POST
   /api/reboot` / ESPHome button `restart` -> `core_reboot` -> `state/reboot` -> root's ota_watch reboots.
 - **adb over Wi-Fi** (`adbwifi.c`): the settings page only writes a request for root's firewall watcher, as `ota.c` does

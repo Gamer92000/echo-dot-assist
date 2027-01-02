@@ -1582,7 +1582,7 @@ $('whonote').onclick = () => editNote();
 // The note (web.c, issue #153): a few words of the owner's under the name.  Not a name: that is Home Assistant's
 async function editNote() {
   const v = await ask({ title: echo.hello.note ? 'Edit the note' : 'Add a note', ok: 'Save', check: () => null,
-    body: ['A few words to tell this Echo from your others: where it stands, say. They show under its name here, on your other Echos\' pages and on the login page, where anyone on your network can read them.'],
+    body: ['A few words to tell this Echo from your others: where it stands, say. They show under its name here, on your other Echos\' pages and on the login page, where anyone on your network can read them. Music Assistant shows this Echo under them too.'],
     input: { label: 'Note (empty removes it)', value: echo.hello.note || '', max: 80 } });
   if (v === null) return;
   try {
