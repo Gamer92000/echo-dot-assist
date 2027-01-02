@@ -189,7 +189,9 @@ enum { KEY_NOISE = 2, KEY_MIC_LEVEL, KEY_MULT, KEY_MUTE, KEY_WAKE_SOUND, KEY_SEN
        KEY_WIFI_SIGNAL, KEY_AMBIENT_TEMP, KEY_AUDIO_JACK, KEY_BT_LEAVE,
        /* the clock display (display.h): the entities of its settings, and the action that puts text on it */
        KEY_CLOCK_ON, KEY_CLOCK_LEVEL, KEY_CLOCK_MODE, KEY_CLOCK_TIMERS, KEY_CLOCK_AUTO, KEY_CLOCK_12H,
-       KEY_CLOCK_SHOW };
+       KEY_CLOCK_SHOW,
+       /* the microphone into Music Assistant (sendspin_mic), at the end: the keys before it keep their numbers */
+       KEY_SS_MIC };
 enum { MP_KEY = 1, MP_IDLE = 1, MP_PLAYING = 2, MP_PAUSED = 3, MP_CMD_PLAY = 0, MP_CMD_PAUSE = 1, MP_CMD_STOP = 2, MP_CMD_MUTE = 3, MP_CMD_UNMUTE = 4 };
 /* A music plugin is listed (plugin.h plugin_has_music, docs/plugins.md 4.7): the media player offers pause and play
  * besides, for what the plugin plays; without one the features stay what they were */
@@ -642,6 +644,7 @@ static void send_setting(int key)       /* lock held */
     case KEY_ARB_JOIN: if (arb_running()) { pb_uint(&b, 2, arb_arbitrate(-1)); send_state(SWITCH_STATE, &b); } break;
     case KEY_ARB_PEERS: if (arb_running()) { pb_float(&b, 2, arb_peers()); send_state(SENSOR_STATE, &b); } break;
     case KEY_SS_UNPAIRED: if (core_sendspin_port) { pb_uint(&b, 2, sendspin_unpaired(-1)); send_state(SWITCH_STATE, &b); } break;
+    case KEY_SS_MIC: if (core_sendspin_port) { pb_uint(&b, 2, sendspin_mic(-1)); send_state(SWITCH_STATE, &b); } break;
     case KEY_ADB_WIFI: pb_uint(&b, 2, adbwifi_open()); send_state(SWITCH_STATE, &b); break;
     case KEY_SOUND_DETECTION: pb_uint(&b, 2, core_sound(-1)); send_state(SWITCH_STATE, &b); break;
     case KEY_WIFI_MOTION_ON: if (wifimotion_present()) { pb_uint(&b, 2, wifimotion_enable(-1)); send_state(SWITCH_STATE, &b); } break;
@@ -966,6 +969,7 @@ static int listed(int key)
     case KEY_MIC_LEVEL: case KEY_DENOISE: case KEY_BT_ANNOUNCE: case KEY_BT_LANG: case KEY_ADB_WIFI: case KEY_ARB_JOIN: case KEY_SS_UNPAIRED:
     case KEY_SOUND_DETECTION: case KEY_WIFI_MOTION_ON: case KEY_SOC_TEMP: case KEY_CPU_USAGE: return 0;
     case KEY_SENDSPIN_TOKEN: return core_sendspin_port != 0;
+    case KEY_SS_MIC: return core_sendspin_port != 0;
     case KEY_SOUND: return settings_on("sound_detection");
     case KEY_WAKE: return settings_on("wake_events");
     case KEY_PLUGIN: return settings_on("plugins");
@@ -1104,6 +1108,9 @@ static void send_setting_entities(void)
       send_msg(LIST_SWITCH, &b); }
     if (listed(KEY_SENDSPIN_TOKEN)) { PB(b, 192); pb_str(&b, 1, "sendspin_pairing_token"); pb_fixed32(&b, 2, KEY_SENDSPIN_TOKEN); pb_str(&b, 3, "Sendspin pairing token");
       pb_str(&b, 5, "mdi:key-link"); pb_uint(&b, 6, 1); pb_uint(&b, 7, 2); send_msg(LIST_TEXT_SENSOR, &b); }
+    /* the Echo's microphone into Music Assistant (sendspin_mic, the Sendspin source role) */
+    if (listed(KEY_SS_MIC)) { PB(b, 192); pb_str(&b, 1, "microphone_to_music_assistant"); pb_fixed32(&b, 2, KEY_SS_MIC);
+      pb_str(&b, 3, "Microphone into Music Assistant"); pb_str(&b, 5, "mdi:microphone"); send_msg(LIST_SWITCH, &b); }
     /* A switch until 2026-12-07 (issue #313: "Automatic" made it three): Home Assistant has a new entity for it, the
      * switch's went with its listing */
     { PB(b, 160); pb_str(&b, 1, "wake_sound"); pb_fixed32(&b, 2, KEY_WAKE_SOUND); pb_str(&b, 3, "Wake sound"); pb_str(&b, 5, "mdi:bell-ring");
@@ -1349,6 +1356,7 @@ static void on_setting(unsigned type, const unsigned char *p, const unsigned cha
     else if (type == NUMBER_COMMAND && key == KEY_BT_OUT_DELAY && ble_present()) { a2dp_out_delay(num < 0 ? 0 : (int)lroundf(num)); send_setting(key); return; }
     else if (type == SWITCH_COMMAND && key == KEY_ARB_JOIN && arb_running()) { arb_arbitrate(on); send_setting(key); return; }   /* arb.c keeps it */
     else if (type == SWITCH_COMMAND && key == KEY_SS_UNPAIRED && core_sendspin_port) { sendspin_unpaired(on); send_setting(key); return; }  /* sendspin.c keeps it */
+    else if (type == SWITCH_COMMAND && key == KEY_SS_MIC && core_sendspin_port) { sendspin_mic(on); send_setting(key); return; }            /* sendspin.c keeps it */
     else if (type == SWITCH_COMMAND && key == KEY_ADB_WIFI) {
         /* Not listed since debug access moved to the settings page, where opening takes a press of the action button
          * (web.c).  Opening from here took the key alone, and the key is in Home Assistant's files and backups: so
@@ -2511,7 +2519,7 @@ static void send_all_settings(void)
         send_setting(KEY_BT_LANG);
         for (int k = KEY_EQ_BASS; k <= KEY_EQ_TREBLE; k++) send_setting(k);
         for (int k = KEY_ARB_JOIN; k <= KEY_ARB_PEERS; k++) send_setting(k);
-        send_setting(KEY_SS_UNPAIRED); send_setting(KEY_ADB_WIFI);
+        send_setting(KEY_SS_UNPAIRED); send_setting(KEY_SS_MIC); send_setting(KEY_ADB_WIFI);
         send_setting(KEY_BT_OUT_SEARCH); send_setting(KEY_BT_OUT); send_setting(KEY_BT_OUT_STATUS); send_setting(KEY_BT_OUT_DELAY);
         for (int k = KEY_WIFI_MOTION_ON; k <= KEY_WIFI_MOTION_SENS; k++) send_setting(k);
         send_setting(KEY_WIFI_SIGNAL);

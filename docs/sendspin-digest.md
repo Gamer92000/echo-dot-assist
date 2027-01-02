@@ -591,6 +591,29 @@ same ordered per-role queue as the audio. A `stream/start` without `player` conc
 in force when it was *received*, timeline continues (spec:1303-1305). LIB detail: on a format change the server drops
 its own queued old-format chunks and resets its buffer accounting (`v1.py:832-850`) and comments that "the client
 flushes its invalidated buffer only on a stream/start"; with a single-format client you never see this.
+### 8.1b The source role from the Echo's microphone (sendspin_mic, 2026-01-02; issue #495)
+What the LIB (14.0.0, Music Assistant 2.11; `models/source.py`, `server/roles/source/v1.py`) expects of a source client,
+and what hassmic sends:
+
+- `client/hello`: `"source@v1"` in `supported_roles`, and nothing else — the `source@v1_support` object is a removed
+  key (spec-pr-335; 14 flags it).  10.2.1 (Music Assistant 2.10.8) still requires the object and withholds the role
+  without it; a strict 10.2.1 refuses the client.  Both send the same `server/hello`, so a client cannot tell them
+  apart before its hello.
+- `client/state` carries `"source":{"signal":"present"|"absent","supported_commands":["set_name"]}` while the role is
+  active — `signal` is required, and `set_name` must be listed for the server to name the input.  The initial state
+  satisfies the role's `requires_initial_state`.
+- The server activates the role on a **paired** session (spec:1406: source audio is a microphone's sibling), and on an
+  unpaired one only where its owner approved it for the role; hassmic routes only a paired session.
+- The client answers with `client-stream/start` (the hyphen spelling):
+  `{"source":{"codec":"pcm","channels":1,"sample_rate":16000,"bit_depth":16}}` (micAsr, 16 kHz mono), then binary
+  chunks, type **12**, header `[type byte][int64 timestamp_us, big-endian]`, timestamp = capture time mapped through
+  the clock filter to **server** time.  The capture line is a sample-count line slewn toward the wall a bounded slice
+  per feed.  Chunks are 20 ms (far under the 150 ms bound); `client-stream/end` (empty payload) flushes and closes.
+- A server's `stop` is answered with `client-stream/end`, and after it only the server's next `start` opens a stream.
+  A renegotiated codec replaces the open stream's format in place.
+- The microphone's `signal` is present while the capture delivers audio and the microphones are neither muted nor in
+  a call; muted or in a call, the stream stays open with silence and the signal goes absent.
+
 ### 8.2 `stream/clear`, `stream/end`
 `{"type":"stream/clear","payload":{"server_transmitted":N,"roles":["player"]}}` - flush buffered audio, keep the
 stream and decoder, continue with later chunks (seek / track jump). `roles` omitted = player + visualizer.

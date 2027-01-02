@@ -74,6 +74,19 @@ network could play on the Echo or get in between.
 - **On an Echo Show**, Music Assistant's library, search and queue are on the screen too: see
   [Echo Show](Echo-Show.md).
 
+## The Echo's microphone into Music Assistant
+
+**Music & Bluetooth › Microphone into Music Assistant** (off by default, and the switch of the same name in Home
+Assistant) offers the Echo's microphone to Music Assistant as an input: you play the room on another of its players,
+for example as a baby monitor. The Echo hears through its normal voice path (Amazon's echo canceller and beamformer),
+and you hear it only where Music Assistant plays the input.
+
+- **It needs Music Assistant 2.11 or later, paired with this Echo's Sendspin token.** "Music Assistant without
+  pairing" is not enough: Music Assistant takes a microphone input only from a paired Echo.
+- **While the microphones are muted or a call runs**, the input carries silence and shows no signal in Music
+  Assistant.
+- **The microphone is sent as it is**, 16 kHz mono; Music Assistant resamples it for each player.
+
 ## Music from a phone over Bluetooth
 
 Phones play on the Echo as on any Bluetooth speaker. Pairing, the "Connected to …" announcements and their chimes are
