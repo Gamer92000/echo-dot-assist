@@ -8,6 +8,7 @@ import array, asyncio, contextlib, math, os, random, shutil, signal, subprocess,
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from webclient import wait_port
+from wyoming.asr import Transcript
 from wyoming.audio import AudioChunk, AudioStart, AudioStop
 from wyoming.client import AsyncTcpClient
 from wyoming.pipeline import RunPipeline
@@ -136,6 +137,30 @@ async def button():
             assert played, "-D: the button did not cut the reply"
             assert run, "-D: no new run after the button cut the reply"
             print(f"ok   -D: the button cut the reply and a new run began after {asyncio.get_running_loop().time() - t0:.2f}s")
+
+
+async def closed():
+    """-D, and the client has ended the request before the reply (transcript), as Home Assistant does: the microphone is
+    closed, so the client cannot hear the wake word mid-reply.  It cuts the reply as without -D: played, a new run"""
+    with echo("-P", "wyoming", "-D") as (proc, play, log):
+        async with AsyncTcpClient("127.0.0.1", PORT) as client:
+            await client.write_event(RunSatellite().event())
+            await asyncio.sleep(0.2)
+            proc.send_signal(signal.SIGUSR1)                    # the wake word
+            while not RunPipeline.is_type((await asyncio.wait_for(client.read_event(), 5)).type): pass
+            await client.write_event(Transcript(text="what time is it").event())
+            await client.write_event(AudioStart(rate=RATE, width=2, channels=1).event())
+            for _ in range(40):                                  # 4 s of reply, sent at once
+                await client.write_event(AudioChunk(rate=RATE, width=2, channels=1, audio=b"\1\0" * (RATE // 10)).event())
+            await client.write_event(AudioStop().event())
+            await mic_chunks_during(client, 0.5)                 # in flight from before transcript reached it
+            during, played, runs = await mic_chunks_during(client, 0.5)
+            assert (during, played, runs) == (0, False, 0), f"transcript did not close the microphone ({during}, {played}, {runs})"
+            proc.send_signal(signal.SIGUSR1)
+            after, played, runs = await mic_chunks_during(client, 1.5)
+            assert played, "-D: the wake word did not cut a reply whose request was over"
+            assert runs == 1 and after > 0, f"-D: no new run after that cut ({runs} runs, {after} chunks)"
+            print("ok   -D: the wake word during a reply cuts it when the microphone is closed, and a new run begins")
 
 
 async def watch(client, seconds):
@@ -397,6 +422,7 @@ async def main():
     await one(duplex=False)
     await one(duplex=True)
     await button()
+    await closed()
     await gain()
     await trace(0)
     await trace(2500)

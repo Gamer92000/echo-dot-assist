@@ -2089,8 +2089,10 @@ static void trigger(int touch, uint64_t from)
         LOGT(LOG_REQUESTS, "stop: came during the round, reply cut\n");
         barge_in = 0;
         tts_cut();
-    } else if (state == SPEAKING && core_duplex && !touch) {
+    } else if (state == SPEAKING && core_duplex && !touch && atomic_load(&streaming)) {
         /* the client has the microphone through the reply and cuts it itself: what follows the wake word is speech to it.
+         * Not when the client has closed it (transcript, as Home Assistant ends each request before its reply): then it
+         * hears nothing, and the reply is cut as without -D (barge-in below).
          * Not the button: it cuts the reply as without -D (barge-in below).  After the stop branch: a "stop" in the
          * round cuts the reply under -D too, as stop_word does */
         LOGT(LOG_REQUESTS, "wake word during the reply: left to the client (-D)\n");
