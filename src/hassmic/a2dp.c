@@ -2083,7 +2083,9 @@ int a2dp_event(const unsigned char *e, size_t n)
             out.paging = 0; paged = !req_class;             /* (its own connection, as ours above: it may secure the link) */
             if (q[0]) {                                     /* page timeout (0x04) mostly: off, or out of reach */
                 if (!out.failures++) fprintf(stderr, "a2dp: speaker %012llx not reachable (0x%02x)\n", (unsigned long long)out.addr, q[0]);
-                out.next_page = ms() + (out.failures < 6 ? 10000 : 60000);
+                /* 0x0d (rejected, limited resources): the speaker answered and is not ready yet, as a receiver
+                 * leaving Bluetooth standby; retry every second for up to about a minute, as a phone's stack does */
+                out.next_page = ms() + (q[0] == 0x0d && out.failures <= 30 ? 1000 : out.failures < 6 ? 10000 : 60000);
                 if (out.pairing && out.failures >= 3) { out.pairing = 0; fprintf(stderr, "a2dp: pairing with the speaker failed\n"); }
                 return 1;
             }

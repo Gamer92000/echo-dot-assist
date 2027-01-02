@@ -58,6 +58,7 @@ class Chip(Phone):
         self.held = False; self.cancel = None                                    # pages stay out until cancelled; what a cancel is
                                                                                  # answered with: (its status, the page's)
         self.crossed = None                                                      # a device whose own connection comes up as it is paged
+        self.reject = {}                                                         # device addr -> pages still answered 0x0d (limited resources)
         self.auths = []                                                          # (handle, time) of the Echo's authentication requests
 
     def command(self, op, par):
@@ -93,7 +94,10 @@ class Chip(Phone):
             def complete():
                 time.sleep(0.05)
                 if self.page_hold: self.page_hold.wait(15)
-                if d and d.present and not d.linked:
+                if self.reject.get(par[:6], 0) > 0:                              # the device answers, not ready yet
+                    self.reject[par[:6]] -= 1
+                    self.event(0x03, bytes([0x0d]) + struct.pack("<H", 0) + par[:6] + bytes([1, 0]))
+                elif d and d.present and not d.linked:
                     d.linked = True
                     self.event(0x03, bytes([0]) + struct.pack("<H", d.handle) + d.addr + bytes([1, 0]))
                 else: self.event(0x03, bytes([0x04]) + struct.pack("<H", 0) + par[:6] + bytes([1, 0]))   # page timeout
@@ -506,6 +510,21 @@ def main():
         check(wait(lambda: any(h == box.handle for h, _ in chip.auths), 4), "it connected by itself meanwhile: secured by the Echo in the end")
         gap = next((t for h, t in chip.auths if h == box.handle), 0) - pages_of(chip, box)[-1]
         check(gap > 1.2, f"but not at once ({gap:.1f} s)")
+    finally:
+        stop(proc)
+        os.remove(os.path.join(state, "bt_speaker"))
+
+    # a speaker answering "rejected, limited resources" (0x0d) as a receiver leaving Bluetooth standby: paged again in
+    # a second, and once the rejections end it connects; a page timeout (0x04) keeps the 10 s backoff
+    with open(os.path.join(state, "bt_speaker"), "w") as f: f.write(f"{BOX[::-1].hex()} 1 100 Box\n")
+    proc, chip, phone, box, log = echo(state, "bluetooth_speaker=on\n")
+    chip.reject[BOX] = 2
+    try:
+        check(wait(lambda: len(pages_of(chip, box)) == 1, 5), "speaker paged (0x0d)")
+        check(wait(lambda: len(pages_of(chip, box)) == 2, 2.5), "rejected (0x0d): paged again within a moment")
+        check(wait(lambda: len(pages_of(chip, box)) == 3, 2.5), "rejected again: paged again within a moment")
+        gap = pages_of(chip, box)[2] - pages_of(chip, box)[1]
+        check("not reachable (0x0d)" in text(log), "and the log says 0x0d")
     finally:
         stop(proc)
         os.remove(os.path.join(state, "bt_speaker"))

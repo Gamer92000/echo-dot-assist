@@ -8740,3 +8740,14 @@ setting that is there at 4-7 % of the looks, the new one at none.
       or a saved name.
 - [ ] Voice profiles with a released plugin: Speaker ID 0.4.0, the newest listed, has no `enroll_N`.
 - [ ] Not tried on an Echo.
+
+## Bluetooth: a speaker's "limited resources" refusal retried at once (2027-01-02, issue #499)
+
+- [x] Report (Echo 4, issue #499): a Sony STR-DH770 AV receiver with BT STANDBY on cannot be woken from standby by the
+      Echo: the Echo pages the saved address and the speaker's page ends with status 0x0d (Connection Rejected Due to
+      Limited Resources), logged `speaker <addr> not reachable (0x0d)`; Android wakes it. Not reproduced here (no
+      receiver). The soundbar/receiver answers the page while leaving standby instead of timing out, so `src_failed`'s
+      backoff (10 s, then 60 s after five failures) was the wrong wait: `out.paging`'s 0x0d now pages again in 1 s, up to
+      30 failures (about a minute), then falls back to the 10 s/60 s backoff. 0x04 (page timeout) and other statuses
+      unchanged. Tested on the PC with a controller answering 0x0d twice (`tests/fake_bt_reconnect.py`). Not tried with a
+      real receiver; whether a Sony receiver accepts a retry at all, or only a sweep/inquiry first, is open.

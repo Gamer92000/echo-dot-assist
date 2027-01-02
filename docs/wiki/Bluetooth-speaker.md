@@ -108,6 +108,13 @@ switch themselves off when idle. Whether that works depends on the speaker.
 The Echo takes the strongest device in pairing mode it hears. Take the others out of pairing mode (or away), and
 switch on **Bluetooth speaker search** again.
 
+### A receiver in Bluetooth standby takes a few seconds to wake
+
+Some AV receivers, such as Sony's, answer the first connection attempts while leaving Bluetooth standby with "limited
+resources" (the log says `not reachable (0x0d)`) before they turn on. The Echo now tries again every second for up to
+about a minute, then falls back to the slower retries. If it still does not wake, turn **BT STANDBY** on the receiver
+(see its manual) and switch **Play on Bluetooth speaker** off and on again.
+
 ### The speaker plays behind or ahead of other players
 
 Set **Bluetooth speaker delay** by ear: see [In time with your other players](#in-time-with-your-other-players).

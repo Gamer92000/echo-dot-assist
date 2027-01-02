@@ -2,6 +2,14 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2027-01-02 — Bluetooth: a speaker or receiver that refuses once is tried again at once
+
+- **A Bluetooth speaker or AV receiver that answered a connection with "limited resources" (0x0d) while waking up was
+  tried again only 10 seconds later, or once a minute after a few failures.** Receivers in Bluetooth standby, such as
+  a Sony STR-DH770 (issue #499), can refuse the first pages while they switch on. Now such a refusal is tried again a
+  second later, for up to about a minute before the slow retries come back. Log line: `speaker <address> not reachable
+  (0x0d)`. PC tests only: not tried with that receiver.
+
 ## 2027-01-01 — An Echo that lost the Wi-Fi tries again by itself
 
 - **An Echo Dot 5 that lost its Wi-Fi stayed away for almost a day, until it was unplugged.** It kept its old network
