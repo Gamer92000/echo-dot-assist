@@ -96,8 +96,8 @@ quiet() { for s in $UX_SERVICE $SETUP_SERVICES; do stop $s; done; }
 
 # Amazon's wifisvc runs HTTP connectivity tests against AWS hosts.  Behind the egress lock they always fail, and it then
 # tears the Wi-Fi link down and rebuilds it (seen: ~100 s after boot, link gone for 193 s, and again later).  It is only needed
-# to bring the link up: wpa_supplicant (saved profile, reconnects by itself) and dhcpcd keep it up.  So stop it once there is
-# an address, and let it run again only if the address stays away for a minute.
+# to bring the link up: wpa_supplicant (saved profile, reconnects by itself) and dhcpcd keep it up.  So stop it once the link
+# is up with an address, and let it run again only if one of the two stays away for a minute.
 # boot.log is appended to by several long-lived processes (hassmic, the firewall watcher, this loop), all through ">>",
 # i.e. O_APPEND.  So it is rotated by copy + truncate: their next write simply lands at the new end.  One old copy is kept.
 LOG_MAX=1048576
@@ -719,6 +719,33 @@ dhcp_nudge() {
     echo "netwatch: on the network 30 s without an address or a DHCP client, dhcpcd-$WLAN started"
 }
 
+# >>> linklost (tests/unit/linklost_test.py runs this block and netwatch)
+# A lost link whose address stayed (Dot 5, 2026-12-31): dhcpcd -K keeps the address on the interface when the network
+# goes (net.c net_online, psk_only above), and netwatch took an address for a link.  The Echo lost its access point,
+# wpa_supplicant did not get it back, and for 23.5 hours nothing here acted or said so: no look without an address, so no
+# wifisvc; psk_only had no entry to cut back, roam_look and hass_link leave a link that is not associated alone.  Its
+# network was in reach all the time.  Only pulling the plug ended it.
+# So with an address the link is asked too.  Six looks in a row (60 s, as without an address) off the network start
+# wifisvc, and wpa_state goes into the log: which state it hangs in is not known yet.  True while the link is down: then
+# a wifisvc that runs is left to work, netwatch stops it only on a link.  Tried on that Dot 5 (2027-01-01): after a
+# "wpa_cli disconnect" still off after 150 s without this; with it wifisvc started and the Dot was back 5 s later, and 6 s
+# later after an "ifconfig wlan0 down".  Not under wifi.sh's lock, only with wifisvc (Android's framework keeps its own
+# link).  No answer from wpa_supplicant says nothing about the link, and wifisvc left running on a good one tears it down
+# (above): then the interface's carrier tells, as net_online goes by (Dot 2, 2026-10-07: 0 off the network).
+link_lost() {
+    local st
+    [ -n "$WIFI_SERVICE" ] && [ ! -d $WIFI/lock ] || { lost=0; return 1; }
+    st=$(wpa status | sed -n 's/^wpa_state=//p')
+    [ -n "$st" ] || [ "$(cat /sys/class/net/$WLAN/carrier 2>/dev/null)" != 1 ] || st=COMPLETED
+    [ "$st" != COMPLETED ] || { lost=0; return 1; }
+    lost=$((lost + 1))
+    [ $lost -ge 6 ] && [ "$(getprop init.svc.$WIFI_SERVICE)" != running ] && [ "$(sh $D/wifi.sh saved 2>/dev/null)" != 0 ] || return 0
+    start $WIFI_SERVICE
+    echo "netwatch: off the network for 60 s, its address kept (wpa_state ${st:-unknown}), $WIFI_SERVICE started"
+    lost=0
+}
+# <<< linklost
+
 # >>> hasslink (tests/unit/hasslink_test.py runs this block)
 # Issue #367 (two Dot 3s on one eero mesh node, 2026-12-12; patch and field run on 9 Dot 3s by the reporter): Home
 # Assistant's link closed and the Echos stayed unreachable for 21 hours, no answer to ARP or ping from any host, while
@@ -895,7 +922,7 @@ wifi_awake() {
 # Whenever the address changes, wifi.sh writes down which network the Echo is on, for the page: wpa_supplicant can also
 # move to another saved network by itself when the one it is on goes away.
 netwatch() {
-    miss=0 addr= down=0 nodhcp=0
+    miss=0 addr= down=0 nodhcp=0 lost=0
     while :; do
         reach_check                                     # first: nothing below may keep it from seeing a link
         rotate_log
@@ -911,11 +938,12 @@ netwatch() {
             [ "$a" = "$addr" ] || { addr=$a; [ -f $D/wifi.sh ] && sh $D/wifi.sh status; }
             kmod
             wifi_awake
-            [ -n "$WIFI_SERVICE" ] && [ "$(getprop init.svc.$WIFI_SERVICE)" = running ] && [ ! -d $WIFI/lock ] && { sleep 5; stop $WIFI_SERVICE; echo "netwatch: link up, $WIFI_SERVICE stopped"; }
+            # an address alone is no link: dhcpcd -K keeps it over a lost one (link_lost)
+            link_lost || { [ -n "$WIFI_SERVICE" ] && [ "$(getprop init.svc.$WIFI_SERVICE)" = running ] && [ ! -d $WIFI/lock ] && { sleep 5; stop $WIFI_SERVICE; echo "netwatch: link up, $WIFI_SERVICE stopped"; }; }
         elif [ -d $WIFI/lock ]; then
-            miss=0 addr= nodhcp=0
+            lost=0 miss=0 addr= nodhcp=0
         else
-            miss=$((miss + 1)) addr=
+            miss=$((miss + 1)) addr= lost=0
             # No saved network (a reset, a new install): nothing for wifisvc to bring up; the phone's setup (Improv) does
             # (checkers has no WIFI_SERVICE of its own: Android's WifiService brings its networks up)
             [ $miss -ge 6 ] && [ -n "$WIFI_SERVICE" ] && [ "$(getprop init.svc.$WIFI_SERVICE)" != running ] && [ "$(sh $D/wifi.sh saved 2>/dev/null)" != 0 ] &&

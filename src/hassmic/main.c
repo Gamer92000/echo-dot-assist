@@ -382,14 +382,14 @@ static long long denoise_ns; static unsigned denoise_frames;   /* under lock: it
 /* HASSMIC_FAKE_DENOISE_US: microseconds every 10 ms frame of RNNoise takes on top, for tests: a Dot 2's ~1.8 ms
  * (2755 ms of CPU for 15.1 s of audio, PLAN.md "Noise reduction") on a PC that takes 0.1 */
 static int fake_denoise_us = -1;
-static size_t denoise_run(const int16_t *in, size_t n, int16_t *out)
+static size_t denoise_run(const int16_t *in, size_t n, float *out)
 {
     if (fake_denoise_us < 0) { const char *e = getenv("HASSMIC_FAKE_DENOISE_US"); fake_denoise_us = e ? atoi(e) : 0; }
     static size_t part;                             /* samples towards the next whole frame */
     part += n;
     if (fake_denoise_us > 0 && part >= MICDENOISE_FRAME) usleep((useconds_t)(fake_denoise_us * (part / MICDENOISE_FRAME)));
     part %= MICDENOISE_FRAME;
-    return micdenoise_run(in, n, out);
+    return micdenoise_run_f(in, n, out);
 }
 static atomic_int earcon_sounding;                  /* one of our sounds plays ... */
 static atomic_llong earcon_heard_until;             /* ... and is still in the mic stream until then (mono_ms) */
@@ -2361,7 +2361,8 @@ static void trigger_held(int touch, const struct wake_detection *wake)    /* cor
         interrupt_reply();
     } else if (state == SPEAKING && !touch && voice_duplex() &&
                (core_streaming() || (duplex_paused && wyoming_reply_open()))) {
-        /* A local wake is speech for the duplex client. After a mute cycle it can resume capture. */
+        /* A live client hears the wake word. After a mute cycle it can resume the same open stream.
+         * A transcript closes capture and clears duplex_paused, so the wake word cuts the reply below. */
         if (!core_streaming()) {
             LOGT(LOG_REQUESTS, "wake word during an open reply: resuming duplex capture (-D)\n");
             resume_duplex_capture(wake);
@@ -2801,6 +2802,7 @@ static void send_out(const int16_t *pcm, size_t n, uint64_t at, int sound)
 {
     static int16_t out[1024 + MICDENOISE_FRAME];
     static int16_t quiet[1024];
+    static float fout[1024 + MICDENOISE_FRAME];
     /* -D: the reply is our own sound too.  The echo canceller leaves a trace of it that the gain would bring up to
      * speech level (up to +36 dB), and the client would answer it as the talker */
     int own = sound || (voice_duplex() && atomic_load(&tts_on));
@@ -2836,12 +2838,13 @@ static void send_out(const int16_t *pcm, size_t n, uint64_t at, int sound)
         if (mic_denoise) {
             struct timespec t0, t1;
             clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t0);
-            m = denoise_run(src, k, out); src = out;
+            m = denoise_run(src, k, fout);
             clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t1);
             denoise_ns += (t1.tv_sec - t0.tv_sec) * 1000000000LL + t1.tv_nsec - t0.tv_nsec; denoise_frames += m / MICDENOISE_FRAME;
         }
         if (m) {
-            micgain_run(&mic_gain, src, out, m);
+            if (mic_denoise) micgain_run_f(&mic_gain, fout, out, m);
+            else micgain_run(&mic_gain, src, out, m);
             mic_out(out, m * 2);
             double e = 0; for (size_t i = 0; i < m; i++) e += (double)out[i] * out[i];   /* the band's listening bar */
             int db10 = e > 0 ? (int)lround(100 * log10(e / m / (32768.0 * 32768.0))) : -1000;

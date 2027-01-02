@@ -1614,6 +1614,10 @@ Run in this order. Each step says what it proves.
       `device-logs/denoise/`). CPU: 11 ms per second of audio on the PC, 2755 ms for 15.1 s on the Echo (18 % of one
       A35 core, only while a pipeline runs). Binary +41 kB. `tests/unit/micdenoise_test.c`, switch and stream in
       `fake_ha_esphome.py`. Not done: what STT makes of it (the reason to have it), a listening test
+      Its output stays float until the gain has been applied (2027-01-02, PR #522), rounded to 16 bits once, not twice.
+      Measured on the PC (espeak speech at -50 / -57 / -62 dBFS over white noise at -67, caps of 6 and 12 dB): the old
+      output differs from the new by -79 / -72 / -68 dBFS, with speech at -30 and the pauses' noise at -41 to -57 dBFS,
+      so 22 dB or more under that noise: precision, nothing to hear. Not tried on an Echo
 - [~] Wake word in the request (2026-10-28, setting `wake_word_in_request`, off by default; asked for with #66/#72): the
       replay from 100 ms ahead of the keyword's begin (`replay_whole`: the pipeline's `from` is the last detection's
       `kw_end`; `kw_begin` from Pryon's beginSampleIndex, mww's end - 1 s, the PC's SIGUSR1 0.6 s back). Pryon's begin
@@ -3814,6 +3818,41 @@ Run in this order. Each step says what it proves.
       Assistant off, the Echo joined the Wi-Fi again up to once an hour. Checked between two network namespaces. Open
       (device): the stuck state itself on our side, a rejoin seen ending it in this build, and `otatool arp` on an
       Echo, behind such a router.
+- [~] A lost link whose address stayed (2027-01-01, a user's Dot 5 on 2026.12.27.014509, a network with several access
+      points, 2.4 and 5 GHz under one name): off the network for 23.5 h, until it was unplugged.
+      boot.log: `improv: no network for a while` after 10 min (net_online: no carrier), mDNS announced again every 30 min,
+      not one netwatch line. Both tries to join over Improv in that time ended `not on ... after 30 s (notfound)`, then
+      `not back on the previous network either`, and wifi.sh said `from  (<its old address>)`: no SSID, the address still
+      there (`dhcpcd -K`). The access point tried logged no frame of it; a PC joined there with the same name and
+      password at the same time. After the restart it joined at once, and the same switch took 6 s. So netwatch took the
+      address for a link: `miss` stayed 0, wifisvc was never started; psk_only had nothing to cut back, roam_look and
+      hass_link leave a link that is not `COMPLETED` alone. Now `link_lost` (block `linklost`): with an address,
+      six looks in a row without `wpa_state=COMPLETED` start wifisvc as no address does, and say the state; wifisvc is
+      stopped only once the link is up, no longer on the address alone. Where wpa_supplicant does not answer, the
+      interface's carrier tells. Not under wifi.sh's lock, `WIFI_SERVICE` models only. `make unit-linklost` (netwatch
+      itself, look by look; bash for mksh). On the same Dot 5 (2027-01-01, this main.sh's change on 2026.12.27.014509,
+      bound over the installed file; times from the access point's log and boot.log):
+
+      | Version | Link taken away by | State | wifisvc started | Back on the access point |
+      |---|---|---|---|---|
+      | before | `wpa_cli disconnect` | DISCONNECTED | no, nothing logged | not in 150 s, then by hand |
+      | this | `wpa_cli disconnect` | DISCONNECTED | after 55 s | 5 s later |
+      | this | `ifconfig wlan0 down` | INTERFACE_DISABLED | by the sixth look | 6 s later |
+
+      wifisvc was stopped 16 s after its start both times, the link being up, and nothing fired in the 25 min after.
+
+      A second run on it the same day, with the carrier asked as well:
+
+      | Done to it | What acted | Result |
+      |---|---|---|
+      | `wpa_cli` silent (a stub bound over it), wifisvc started, the link there | carrier 1 | wifisvc stopped 18 s after its start, still no answer |
+      | `wpa_cli disconnect` | psk_only, 32 s later (wifisvc had just rewritten the entry) | back 36 s after it, before link_lost's turn |
+      | `ifconfig wlan0 down` | link_lost at the sixth look (INTERFACE_DISABLED) | back 6 s after wifisvc's start, wifisvc stopped 16 s after it |
+
+      Nothing fired in the 13 min after. Not tried on a device: no answer and no carrier together (the unit test only). Open
+      (device): why wpa_supplicant or the driver found no network any more in the report (the state was not logged), and
+      whether wifisvc's start ends that one too; if not, the next step would be a restart of wpa_supplicant or of the
+      Echo.
 - [~] IPv6 address stored as host after a reboot (2026-12-18, GitHub issue #386; Dot 5 x2, Dot 3, Show 8 2nd gen on a
       network with a SLAAC ULA): every model's stock `avahi-daemon.conf` (avahi 0.6.31, all eleven alike) has
       `use-ipv6=yes`; captures of the reporter's: avahi announced `_esphomelib` with the ULA as the only routable
@@ -5591,6 +5630,9 @@ Run in this order. Each step says what it proves.
       ESPHome is ignored with a log line).  The front end's listening flag stays set through the reply (the stream
       never stopped), so its cancellers do not adapt while it plays: what the radar figures above were taken with;
       `listening(0)` for the reply, as `-w remote` has it, not tried.  Open: ESPHome (`-D` is Wyoming only).
+      2026-12-31: left to the client only while it has the microphone. Home Assistant sends `transcript` before each reply,
+      which closes it, so the wake word during an answer was left to a client that heard nothing. Such a reply is now cut
+      as without `-D` (`trigger_held`; `closed()` in both Wyoming modes). PC only, not on an Echo yet.
 - [~] Optional Wyoming voice beside ESPHome (2026-12-05, PC). `-Y <ip[/mask]>` keeps ESPHome as the management protocol and
       serves Wyoming on 16700 to a single IPv4 host, a CIDR/netmask range, or any IPv4 client with `0.0.0.0/0`.
       After `run-satellite`, voice moves between turns, with the usual wake word and action button.
@@ -8695,3 +8737,21 @@ setting that is there at 4-7 % of the looks, the new one at none.
       the first start refused, `hm_look` named it, the next one passed it over and its self test passed, 26 s after the
       service's start.
 - [ ] Why the reporter's first process got stuck: open, a log from a clean boot was asked for.
+
+## A page for each installed plugin (2026-12-31)
+
+- [x] The arrow beside Plugins opens the list from this Echo's `/api/plugins`. A link there and the summary on
+      Plugins open `#/plugins/installed/<id>`. A changing sensor leaves the menu in place.
+      Copy plugins and its checks of other Echos stay on the overview.
+- [x] The page uses separate cards for settings, files, actions, readings and permissions. A voice name with both
+      page actions has them beside it. Incomplete groups keep their ordinary rows. The plugin supplies text and
+      values through the same API. Status messages, including enrollment progress, stay in the plugin's words.
+- [x] `make unit-web_plugin_nav` checks links, bookmarks, grouping and fallback. Chrome on the PC
+      with simulated plugins at desktop and phone widths: opening a bookmark before the list arrived, the arrow,
+      the summary and its switch, Back, focus during a refresh and removal of the selected plugin.
+- [x] Review (2027-01-02), in Firefox with simulated plugins: a summary says why a plugin that is switched on does not
+      run (`plgNotice`; waiting, held back, refused and unreadable ones said nothing), each voice's ⓘ opens alone, the
+      tab has the plugin's name, the keyboard's focus stays over a redraw, and after a switch, an action
+      or a saved name.
+- [ ] Voice profiles with a released plugin: Speaker ID 0.4.0, the newest listed, has no `enroll_N`.
+- [ ] Not tried on an Echo.

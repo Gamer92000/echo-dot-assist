@@ -14,6 +14,7 @@ from aioesphomeapi.api_pb2 import DeviceInfoRequest, SubscribeVoiceAssistantRequ
 from esphome_common import Handler, https_server, sync, tls_files, tone, until, wav_bytes
 from fake_ha_end import capture
 from webclient import Browser, wait_port
+from wyoming.asr import Transcript
 from wyoming.audio import AudioChunk, AudioStart, AudioStop
 from wyoming.client import AsyncTcpClient
 from wyoming.event import Event
@@ -145,6 +146,34 @@ async def one(duplex, secondary=False):
                 assert after == 0, "the microphone still streams after the run ended"
             print(f"ok   {'-Y' if secondary else 'Wyoming'} {'duplex' if duplex else 'turn-based'}: "
                   f"microphone chunks before {before}, while speaking {during}, new turns {runs}")
+
+
+async def closed(secondary=False):
+    """Home Assistant sends transcript before replying. A local wake must now cut even a duplex reply."""
+    with echo(*wyoming_args(True, secondary)) as (proc, play, _):
+        async with AsyncTcpClient("127.0.0.1", WYOMING_PORT if secondary else PORT) as client:
+            await client.write_event(RunSatellite().event())
+            await client.write_event(Event("ping"))
+            await receive(client, "pong")
+            proc.send_signal(signal.SIGUSR1)
+            await receive(client, "run-pipeline")
+            await receive(client, "audio-chunk")
+            await client.write_event(Transcript(text="what time is it").event())
+            await send(client, 4000, stop=True)
+            await client.write_event(Event("ping"))
+            await receive(client, "pong")  # drain any audio sent before transcript arrived
+            assert await until(lambda: os.path.exists(play) and os.path.getsize(play) > 0)
+            assert await mic_chunks_during(client, 0.3) == (0, False, 0), "transcript did not close the microphone"
+            proc.send_signal(signal.SIGUSR1)
+            async with asyncio.timeout(1.5):
+                assert (await client.read_event()).type == "played"
+                run = await client.read_event()
+                assert run.type == "run-pipeline" and run.data["start_stage"] == "asr", run
+                assert (await client.read_event()).type == "audio-chunk"
+            mic, played, runs = await mic_chunks_during(client, 0.2)
+            assert mic and not played and not runs, "expected exactly one cut and a live request"
+            assert os.path.getsize(play) < 4 * RATE * 2, "reply played to completion"
+    print(f"ok   {'-Y ' if secondary else ''}-D: local wake cuts the reply after transcript closes capture")
 
 
 async def button(secondary=False, remote=False):
@@ -5166,7 +5195,7 @@ async def transcript_keeps_accepted_wake(port, spoken):
     print(f"ok   ESPHome: the Alexa turn interprets {spoken!r} using its original wake word after selection changes")
 
 
-async def automatic_chime_suppresses_its_full_echo(port, seconds):
+async def automatic_chime_suppresses_its_full_echo(port, seconds, denoise=False):
     with tempfile.TemporaryDirectory() as state:
         sounds = os.path.join(state, "sounds")
         os.mkdir(sounds)
@@ -5174,6 +5203,7 @@ async def automatic_chime_suppresses_its_full_echo(port, seconds):
             f.write(wav_bytes(48000, seconds))
         with open(os.path.join(state, "config"), "w") as f:
             f.write("wake_sound=auto\neven_volume=off\n")
+            if denoise: f.write("noise_reduction=medium\n")
         env = {"HASSMIC_STATE": state, "HASSMIC_FAKE_ECHO": "90:-20"}
         with echo("-P", "esphome", "-W", "0", "-a", "0", port=port, extra_env=env) as (proc, _, log):
             async with esphome_voice(port=port, wake_word_audio=True) as (ha, starts, audio):
@@ -5187,7 +5217,7 @@ async def automatic_chime_suppresses_its_full_echo(port, seconds):
                 assert await until(lambda: len(audio) >= until_bytes, timeout=seconds + 2)
                 assert not any(audio[wake.audio_bytes:]), "automatic wake chime leaked into the microphone"
                 await finish_button(ha, starts, log)
-    print(f"ok   ESPHome: the automatic wake chime's echo stays out of capture for {seconds:g} s of playback")
+    print(f"ok   ESPHome: the automatic wake chime's echo stays out of capture for {seconds:g} s of playback (denoise={denoise})")
 
 
 async def verified_wake_after_handoff(port):
@@ -5945,6 +5975,7 @@ async def main():
     async def duplex_cases(secondary):
         await one(duplex=False, secondary=secondary)
         await one(duplex=True, secondary=secondary)
+        await closed(secondary)
         for remote in (False, True):
             await button(secondary, remote)
             await button_open_reply(secondary, remote)
@@ -5993,6 +6024,7 @@ async def main():
                          verified_arbitration_with_repeated_wake(),
                          automatic_chime_suppresses_its_full_echo(port=PORT + 56, seconds=0.65),
                          automatic_chime_suppresses_its_full_echo(port=PORT + 57, seconds=2),
+                         automatic_chime_suppresses_its_full_echo(port=PORT + 101, seconds=0.65, denoise=True),
                          verified_wake_during_model_change(port=PORT + 58),
                          transcript_keeps_accepted_wake(port=PORT + 59, spoken="Alexa"),
                          transcript_keeps_accepted_wake(port=PORT + 60, spoken="Echo"),

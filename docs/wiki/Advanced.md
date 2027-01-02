@@ -53,7 +53,7 @@ Options for `ARGS`, several separated by spaces (`ARGS="-E -L"`):
 | `-w remote` | The wake word is heard by Home Assistant, not by the Echo: the Echo streams the microphone to it all the time. Wyoming inherits this choice unless you set `-y`. This fixes the primary wake mode in the configuration file. |
 | `-y local` / `-y remote` | Select where Wyoming detects the wake word. `local` uses the Echo’s engine. With `remote`, the Echo streams the microphone to the Wyoming client for detection. |
 | `-E` | None of the Echo's own sounds: the wake sound, and the tones of the action button, the microphones, the volume and Bluetooth. Identify and calls still sound. |
-| `-D` | Wyoming only: the microphone keeps streaming while a reply plays, for a realtime agent (such as hermes-talk's Echo surface). The echo canceller keeps the reply out. A wake word during an open reply leaves playback to the agent. |
+| `-D` | Wyoming only. Keep streaming the microphone during replies. While the client has the microphone, it decides when a wake word interrupts playback. After `transcript` closes the microphone, the Echo’s own wake word cuts the reply and starts a new request. |
 | `-Y <ip[/mask]>` | With ESPHome, let one [Wyoming client](#esphome-with-a-wyoming-voice-client) from the specified IPv4 host or network take voice on port 16700. |
 | `-L` | Leave the light ring alone. |
 | `-V` | Leave the volume buttons alone. |
@@ -174,7 +174,9 @@ it should send `audio-start` and withhold `transcript` until capture should end.
 
 **Interrupting duplex playback** works the same with standalone Wyoming and with `-Y -D`.
 
-- A wake word during live capture leaves playback under the client's control.
+- A wake word during live capture leaves playback under the client's control. If the client has already
+  sent `transcript`, as Home Assistant does before replying, a locally detected wake word cuts the reply
+  and starts speech recognition again.
 - The action button cuts the open stream and queued clips immediately, even before `audio-stop`.
   The Echo sends one `played` per interrupted clip, then one `run-pipeline` from `asr` to `tts`
   with `restart_on_end: false`. Remote wake needs no second wake word. While muted the button

@@ -123,6 +123,7 @@ const ICONS = {
   file: '<path d="M14 3H6v18h12V7z"/><path d="M14 3v4h4M9 13h6M9 17h6"/>',
   key: '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  chevron: '<path d="m9 6 6 6-6 6"/>',
   arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>',
   ext: '<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
@@ -210,6 +211,7 @@ const PAGES = [
   { id: 'features', title: 'Features', icon: 'sparkle', nav: 'This Echo', groups: ['Features'], intro: 'Optional extras. While a feature is on, its entities are in Home Assistant; switched off, they are removed there. Home Assistant reconnects for a moment when you switch one.' },
   { id: 'radio', title: 'Thread & Zigbee', icon: 'net', nav: 'This Echo', groups: ['Radio'], intro: 'The Echo\'s Thread and Zigbee radio, for Home Assistant: a Thread border router or router of its own, or the radio itself for Zigbee2MQTT or a border router elsewhere. Amazon\'s own Thread border router and Zigbee hub are stopped.' },
   { id: 'plugins', title: 'Plugins', icon: 'box', nav: 'This Echo', always: true, intro: 'Programs by others that run beside hassmic on this Echo, each in a sandbox: another wake word engine, for instance. A plugin gets only what you accept when you install it, with the action button on the Echo.' },
+  { id: 'plugins/installed', sub: 'plugins', title: 'Installed plugin', icon: 'box', always: true },
   { id: 'plugins/browse', sub: 'plugins', title: 'Browse plugins', icon: 'box', nav: 'This Echo', always: true, intro: 'What the plugin index lists: this project\'s own plugins, reviewed, and others\' as they come. The Echo reads the list itself and checks its signature, and installs nothing you have not accepted with its action button.' },
   { id: 'echos', title: 'Echos', icon: 'net', nav: 'All your Echos', always: true, intro: 'Your Echos find each other on the local network and share a key, so nothing else on the network can join them or silence them. This runs with arbitration off too: it is also how this page finds your other Echos.' },
   { id: 'compare', title: 'Compare & copy', icon: 'table', nav: 'All your Echos', always: true, intro: 'Your Echos side by side. Click the value you want and it goes to the other Echos in that row, from whichever Echo has it; click another one to turn it around. Nothing changes until you press Apply.' },
@@ -710,7 +712,9 @@ function showName(d) {
 function setTitle(d = echo && echo.hello) {
   if (!d) return;
   const pg = curPage && pages.find((p) => p.id === curPage), who = d.note || d.name;
-  document.title = pg ? `${pg.title} · ${who}` : `${who} · settings`;
+  // an installed plugin's page by the plugin's name (plugins.js), or every bookmark of one read the same
+  const plugin = curPage === 'plugins/installed' ? plgName() : '';
+  document.title = pg ? `${plugin ? `${plugin} (plugin)` : pg.title} · ${who}` : `${who} · settings`;
 }
 
 function showLogin() { $('login').classList.remove('hidden'); $('app').classList.add('hidden'); }
@@ -1476,6 +1480,7 @@ const PAGE_BUILD = {
   models: (el) => buildModels(el),
   radio: (el, list) => buildRadio(el, list),              // radio.js
   plugins: (el, list) => buildPlugins(el, list),          // plugins.js
+  'plugins/installed': (el) => buildPluginDetail(el),
   'plugins/browse': (el) => buildBrowse(el),
   system: (el, list) => buildSystem(el, list),
 };
@@ -1498,7 +1503,9 @@ function build() {
     root.append(el);
     if (pg.sub) continue;
     if (pg.nav && pg.nav !== head) nav.append(h('div', { class: 'nav-h' }, head = pg.nav));
-    nav.append(h('a', { href: '#/' + pg.id, 'data-page': pg.id }, icon(pg.icon), h('span', { class: 'nav-t' }, pg.title), h('span', { class: 'nav-n hidden' })));
+    const link = h('a', { href: '#/' + pg.id, 'data-page': pg.id }, icon(pg.icon), h('span', { class: 'nav-t' }, pg.title), h('span', { class: 'nav-n hidden' }));
+    if (pg.id === 'plugins') buildPluginNav(nav, link);
+    else nav.append(link);
   }
   $('foot').textContent = `hassmic ${state.device.version} · This page is plain HTTP, so it never shows keys or tokens; every change is signed by this browser.`;
   curPage = '';
@@ -1511,18 +1518,31 @@ let lastRound = 0;
 
 const pageBuilt = (id) => [...document.querySelectorAll('.page')].some((el) => el.dataset.page === id);   // pages keeps them all: settings of other models go by it
 
+// An installed plugin can have a link of its own. Until the list arrives, mark its parent.
+function markNav() {
+  const links = [...$('nav').querySelectorAll('a')], parent = (pages.find((p) => p.id === curPage) || {}).sub || curPage;
+  const current = links.find((a) => a.hash === location.hash && !a.closest('.hidden')) || links.find((a) => a.dataset.page === parent);
+  for (const a of links) {
+    a.classList.toggle('cur', a === current);
+    if (a === current) a.setAttribute('aria-current', 'page');
+    else a.removeAttribute('aria-current');
+  }
+}
+
 // #/voice opens a page, #/voice/mic_level a setting on it (or anything with that id): the browser's back button,
 // bookmarks and the search all work by address.  Pages stay built and hidden: what polls keeps them up to date, and a
 // page half way through a copy or a sign-in goes on behind another one
 function route() {
   const m = /^#\/([^/]+)(?:\/(.+))?$/.exec(location.hash), part = (s) => { try { return decodeURIComponent(s); } catch (e) { return s; } };
   // #/plugins/browse is a page of its own (a sub page); #/voice/mic_level a setting on a page
-  const sub = !!m && !!m[2] && pageBuilt(`${part(m[1])}/${part(m[2])}`) ? `${part(m[1])}/${part(m[2])}` : '';
+  const plugin = plgDetail ? hmpluginnav.selected(location.hash) : '';
+  const sub = plugin ? 'plugins/installed' : !!m && !!m[2] && pageBuilt(`${part(m[1])}/${part(m[2])}`) ? `${part(m[1])}/${part(m[2])}` : '';
   const here = !!m && (!!sub || pageBuilt(part(m[1]))), id = sub || (here ? part(m[1]) : 'overview');   // a bookmark or a link from another model may name a page this Echo has not got
-  const changed = id !== curPage, inNav = (pages.find((p) => p.id === id) || {}).sub || id;
+  const changed = id !== curPage || plugin !== plgSelected;
   curPage = id;
+  if (plugin !== plgSelected) selectPlugin(plugin);
   document.querySelectorAll('.page').forEach((el) => el.classList.toggle('hidden', el.dataset.page !== id));
-  $('nav').querySelectorAll('a').forEach((a) => { const on = a.dataset.page === inNav; a.classList.toggle('cur', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  markNav();
   setTitle();
   menu(false); switcher(false);
   reflowPage();
@@ -3528,9 +3548,10 @@ function modal(title, cls) {
   return m;
 }
 
-// A row of the System cards: what it is (and what it is now), what it does, its buttons; extra (a form, the log) under it all
-function infoRow(title, sub, help, ctl, extra, val) {
-  const more = help ? moreOf('i ' + title, h('p', {}, help)) : null;
+// A row of the System cards: what it is (and what it is now), what it does, its buttons; extra (a form, the log) under it all.
+// key: what its open ⓘ is remembered by, for a title that is an element and not a text
+function infoRow(title, sub, help, ctl, extra, val, key = title) {
+  const more = help ? moreOf('i ' + key, h('p', {}, help)) : null;
   return h('div', { class: 'row info' },
     h('div', { class: 'row-t' }, h('div', { class: 'row-label' }, h('span', {}, title), more ? more.btn : null), val || null, h('p', { class: 'help' }, sub)),
     h('div', { class: 'ctl btns' }, ctl), more ? more.panel : null, extra || null);
