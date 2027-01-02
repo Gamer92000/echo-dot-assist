@@ -1264,7 +1264,7 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   not with `wake` (`combination`'s list).  An entity of `ha.entities` marked `"page": true` (true/false; not on a
   button or an event; `entities_parse`, ha.entities 1's; the index's `manifest_check` the same) is a read-only row on the plugin's card: `plugin_json`
   `rows` (name, kind, label, unit, decimals, value) only while it runs and `ha_entity_out` (its key kept: no row for
-  a "nokey" entity), the value not again in `entities`; `web/plugins.js` `plgRows`, `hmrows.text`, `hmrows.listed`
+  a "nokey" entity), the value not again in `entities`; `web/plugins.js` `plgGroups`, `hmrows.text`, `hmrows.listed`
   (pure, `tests/unit/web_rows_test.py`); `page` alone is not
   wider (`wider` `X_ENTS`/`X_ENT`, `x_skip`).  `tests/fake_plugins_button.py`, `tests/plugins/testbutton.c`.
   `PS_CAP_LINE`: a capability's line
@@ -1423,7 +1423,11 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   cards installed, "Update" where `pf_json`'s `here` is newer, "Browse plugins", "Install from file…") and the sub
   page `#/plugins/browse` (`buildBrowse`, `renderBrowse`; pure `hmbrowse`: `find`, `offer`, `whyNot`,
   `tests/unit/web_browse_test.py`); app.js `PAGES` entry `plugins/browse` with `sub` (no nav entry, the parent
-  marked), `route()` takes `#/<page>/<sub>` before a setting's id.  `web.c` "the install slot": one install at a time whoever brings the package, `pl` with an
+  marked), `route()` takes `#/<page>/<sub>` before a setting's id.  The Plugins page has a summary per plugin
+  (`plgSummary`; `plgNotice`: why it does not run), everything else is on the plugin's own page
+  `#/plugins/installed/<id>` (`hmpluginnav`, `buildPluginDetail`, `plgCard`; `plgGroups`: a text row `voice_N_name`
+  with page actions `enroll_N` and `forget_N` as one row; linked in the menu by `buildPluginNav`;
+  `tests/unit/web_plugin_nav_test.py`).  `web.c` "the install slot": one install at a time whoever brings the package, `pl` with an
   owner (`PO_BROWSER` + pub, `PO_HASSMIC`) and a generation new with every claim and release; states
   `PL_UPLOADING/FETCHING/CHECKING/CHECKED/WAITS/INSTALLING/INSTALLED/FAILED`; every change under `lk` and only from
   the generation and state it names (`pl_claim`, the one place a slot changes hands, by the table `pl_rules`: an

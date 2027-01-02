@@ -8683,3 +8683,21 @@ setting that is there at 4-7 % of the looks, the new one at none.
       the first start refused, `hm_look` named it, the next one passed it over and its self test passed, 26 s after the
       service's start.
 - [ ] Why the reporter's first process got stuck: open, a log from a clean boot was asked for.
+
+## A page for each installed plugin (2026-12-31)
+
+- [x] The arrow beside Plugins opens the list from this Echo's `/api/plugins`. A link there and the summary on
+      Plugins open `#/plugins/installed/<id>`. A changing sensor leaves the menu in place.
+      Copy plugins and its checks of other Echos stay on the overview.
+- [x] The page uses separate cards for settings, files, actions, readings and permissions. A voice name with both
+      page actions has them beside it. Incomplete groups keep their ordinary rows. The plugin supplies text and
+      values through the same API. Status messages, including enrollment progress, stay in the plugin's words.
+- [x] `make unit-web_plugin_nav` checks links, bookmarks, grouping and fallback. Chrome on the PC
+      with simulated plugins at desktop and phone widths: opening a bookmark before the list arrived, the arrow,
+      the summary and its switch, Back, focus during a refresh and removal of the selected plugin.
+- [x] Review (2027-01-02), in Firefox with simulated plugins: a summary says why a plugin that is switched on does not
+      run (`plgNotice`; waiting, held back, refused and unreadable ones said nothing), each voice's ⓘ opens alone, the
+      tab has the plugin's name, the keyboard's focus stays over a redraw, and after a switch, an action
+      or a saved name.
+- [ ] Voice profiles with a released plugin: Speaker ID 0.4.0, the newest listed, has no `enroll_N`.
+- [ ] Not tried on an Echo.

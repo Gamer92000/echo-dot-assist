@@ -534,7 +534,7 @@ UNIT := $(MBEDTLS_INC) src/hassmic/hash.c src/hassmic/ws.c src/hassmic/tls.c src
 UNIT_TESTS := hash http ws noise ble_crypto micgain micend wakeauto pausemove afemeta wordtail scorebias stopcheck wakealign wifimotion wifirssi ultrasound ambtemp jack settings_index spkgain tz apcountry geo statefile instance ledq micdenoise earsup dha_jwt a2dp_codecs cvsd msbc scoaudio \
 	sbc web_crypto web_tar web_soundpack web_matrix web_loudness ring_pack mww blueprint_dropin buttons buttons_privacy buttons_grab afe_parcel lux ring_band ringlive ringviz sounds wifictl ringbar volcurve band_map setup_wipe setup_fixed setup_space firmware kiosk backlight avahi hasslink stockreset ledc display alexaoff trial \
 	screen ui touch json pb uninstall_boot sysinstall_aligners resample mixsteer tsguard playclose fork_release plugrun plugmsg hmplugin plugin_store plugin_broker plugin_index logread ha_names call dropin web_browse web_rows web_wall web_contrast netio \
-	zb_crypto notice triage esphome_version wiki web_peer_labels
+	zb_crypto notice triage esphome_version wiki web_peer_labels web_plugin_nav
 unit: $(addprefix unit-,$(UNIT_TESTS))
 UNIT_TESTS += setup_firebreak
 unit: unit-setup_firebreak
@@ -802,6 +802,8 @@ unit-web_contrast:
 	python3 tests/unit/web_contrast_test.py
 unit-web_peer_labels:
 	if command -v node >/dev/null; then node tests/unit/web_peer_labels_test.js; else echo "web peer labels: node missing, skipped"; fi
+unit-web_plugin_nav:
+	if command -v node >/dev/null; then python3 tests/unit/web_plugin_nav_test.py; else echo "web plugin navigation: node missing, skipped"; fi
 # the page's timer sound level (web/loudness.js) against BS.1770, and main.c's ring beep at Alexa's level
 unit-web_loudness:
 	if command -v node >/dev/null; then .venv/bin/python tests/unit/web_loudness_test.py; elif [ -n "$$CI" ]; then echo "web loudness: node missing"; exit 1; else echo "web loudness: node missing, skipped"; fi

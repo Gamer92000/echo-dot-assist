@@ -47,8 +47,9 @@ runs.
 
 Below the switch you find:
 
-- one card for each plugin installed on this Echo, with **Update** on it where the plugin index has a newer version
-  this Echo can run;
+- a summary of each plugin installed on this Echo, marked **Update** where the plugin index has a newer version
+  this Echo can run. One that is switched on and does not run says why, and one that
+  found a server on your network says so;
 - **Browse plugins**, the list of what the [plugin index](#browsing-the-plugin-index) offers;
 - **Install from file…**, for a package (`.hmp`) you downloaded.
 
@@ -158,14 +159,28 @@ newer listing: [The plugin index, updates and withdrawals](Plugin-index.md).
 
 ## A plugin's card
 
-Each installed plugin has a card on the Plugins page:
+Choose a plugin on the **Plugins** page to open its own page. The switch on the right turns the plugin on or off.
+
+You can also press the arrow beside **Plugins** in the menu and choose a name. On a phone, open the menu at the
+top left first. Each plugin has its own page, so you can bookmark the ones you use often.
+
+Each card groups things you can do or see. On a phone the cards sit one below the other.
+
+- **Activity** shows the readings the plugin shares with this page. **Actions** has a button for each action
+  the plugin lets you run here.
+- For a plugin with **Voice profiles**, choose **Edit** beside a name and press Enter to save it. The buttons to
+  enroll and forget that voice are on the same row. Speaker ID 0.4.0 has no enrolling: its names are
+  under **Settings**, its buttons under **Actions**, and **Activity** shows who spoke last.
 
 - **Its settings and files**: rows like the page's own, but in a frame that says whose words they are. A wake word
   plugin's models are uploaded there (**Add files**), or fetched by your browser from the list the plugin names. The
   plugin looks at each upload and refuses what it cannot use, with its reason.
-- **What it uses**: Its data, Reads the log, Its server, Plays music, Keeps time (PTP), What it shows: see
-  [What a plugin may do](Plugin-permissions.md).
-- **A switch**, **Remove**, and **Update** where there is one.
+- **What it uses**: Its data, Reads the log, Its server, Plays music, Keeps time (PTP), its entities in Home
+  Assistant: see [What a plugin may do](Plugin-permissions.md).
+- **Permissions** lists what you agreed to when you installed the plugin. The page also tells you at the top
+  if a plugin hears your requests or listens for the wake word.
+- Open **Plugin details** for the description, **Remove** and **Development flag**. An available **Update**
+  appears at the top of the page.
 - **Development flag**, off: for people writing plugins. A system call the sandbox does not allow then stops the
   plugin and the log names the call, instead of failing quietly. The plugin starts again at once for it. Where the
   Echo's plugin launcher is an older one, the card says the flag is not available.

@@ -1404,9 +1404,9 @@ and sent the log there. What a plugin finds, it proposes: `PROPOSE { setting, va
 "Found 192.168.1.20. Use it?", and only the owner's click writes the setting. One proposal per setting at a time,
 text, a minute apart at least, and only a private address: a public host has to be typed by the owner.
 
-The page: a page "Plugins" in `PAGES`, one card per installed plugin, rows by `settingRow`/`infoRow` as everywhere
-(one list of rows, never side by side), built from the manifest; label and help are the manifest's text, set with
-`textContent`. Every plugin card is marked as not hassmic's ("Plugin by <author>", community ones "not reviewed"),
+The Plugins page shows a summary per installed plugin. Its link and the menu open the same page by id.
+Each card on that page has one list of rows. The labels and help from the manifest are text nodes.
+The whole group belongs to the plugin named at the top ("Plugin by <author>", community ones "not reviewed"),
 in a frame of its own: a plugin's labels are its author's words, and a row "Home Assistant password" must not look
 like the page asking. A `secret` is sealed with K as the Wi-Fi password is (`crypto.js` seal, `web.c` unseal),
 reaches the plugin in `CONFIG`, is never sent back to the page and never exported. Plugin settings are not in
@@ -1415,8 +1415,10 @@ do; an action marked `"page": true` gets a button there (how the phone is called
 
 *As built (2026-11-22): rows of a plugin's own.* An entity of `ha.entities` marked `"page": true` is a row on
 the card as well: its manifest label and its state as Home Assistant has it, read-only, inside the plugin's frame,
-under its description, as one list of rows like every card (`web/plugins.js` `plgRows`, `infoRow`; never side by
-side).  `/api/plugins` carries them per plugin as `rows` (`plugin.c` `plugin_json`: name, kind, label, unit,
+in Activity or beside the controls it goes with. In `web/plugins.js`, `plgGroups` puts a text setting
+`voice_N_name` beside `enroll_N` and `forget_N` when both actions are marked for the page. A binary sensor
+row `voice_N`, when present, stays read-only beside them. Other settings, actions and readings keep their
+own places. No sensor text is interpreted as a command or an enrollment state. `/api/plugins` carries them per plugin as `rows` (`plugin.c` `plugin_json`: name, kind, label, unit,
 decimals, and the value once the plugin said one), only while the plugin runs and Home Assistant lists that entity
 (`ha_entity_out`, as `plugin_entities_each`: the plugin enabled, accepted, runnable, and the entity's key kept): a
 plugin that does not run has no state to show, and an old value is not shown as current; an entity whose key could
@@ -4733,7 +4735,7 @@ minor, when a plugin needs them" (3.3's "As built (2026-11-22)" on `button` has 
 | What | Where |
 |---|---|
 | `button` (3.3) | `plugin_store.c` `cap_names` (bit 18), `CAPS_PLAIN`, `ps_caps_built`, `ps_cap_line`; `combination` unchanged (its list of what may be beside `wake`); `plugin.c` `plugin_button`, `BUTTON_PER_SEC`, `struct plug` `r_button`, `button_at`/`button_n` (the presses past it, apart from `refusal`); `main.c` `button_event` (the one call, after Home Assistant's) |
-| Rows of its own (4.3) | `plugin_store.c` `entities_parse` (`page`: true/false, not on a button or an event, a manifest of API 0.7 or later), `struct ps_entity` `page`, `wider` (`X_ENTS`, `X_ENT`, `x_skip`); `plugin.c` `plugin_json` (`rows`, the entities' `page`, a row's value not twice); `web/plugins.js` `hmrows`, `plgRows`, `plgUses` (an entity that is a row is not said again) |
+| Rows of its own (4.3) | `plugin_store.c` `entities_parse` (`page`: true/false, not on a button or an event, a manifest of API 0.7 or later), `struct ps_entity` `page`, `wider` (`X_ENTS`, `X_ENT`, `x_skip`); `plugin.c` `plugin_json` (`rows`, the entities' `page`, a row's value not twice); `web/plugins.js` `hmrows`, `plgGroups`, `plgUses` (an entity that is a row is not said again) |
 | API 0.7 (5.7) | `sdk/messages.def` (`API_MINOR` 7, `CAP_BUTTON`, `BUTTON_KEY_*`, `BUTTON_HOW_*`, `BUTTON` 120: 60 types) |
 | The SDK | the `button` callback, `HM_CAP_BUTTON`, `HM_BUTTON_*`; SDK version 9; `sdk/PROTOCOL.md` "The buttons", the rows under "Home Assistant" |
 | Tests | `make unit-plugin_store` (`button` read, refused with a parameter, with `wake`, in a build without it; `page` on every kind with a state, refused as 1, "yes", twice, on a button and an event, in a 0.6 manifest; `button` added asks, gone is less; `page` added, taken away, moved: no button; with a label or an entity more: the button), `unit-plugin_broker` (`BUTTON` with key and how, nothing without the capability, before `READY` or for a key there is none of, ten at once then five a second, the presses past it counted apart from the plugin's refusals and not in its `dropped`; `rows` without values, with them as JSON text, changing, none while not running or not listed, none for an entity without its key, whose "nokey" stays), `unit-hmplugin` (the callback; none set: dropped), `unit-plugmsg` (60 types, `BUTTON`'s vectors), `unit-web_rows` (new: how a value reads by kind, which entities are listed beside the rows), `unit-web_browse` (now in `make unit`); `tests/fake_plugins_button.py` (new, `tests/plugins/testbutton.c`; a stand-in Home Assistant subscribed to the "Button" event entity, its events and the plugin's the same list, the presses that served a wait in neither), `tests/fake_plugins_sync.py` (a button plugin on Tgt hears the press and the hold Home Assistant hears while a note's wait is armed or withdrawn, and not the hold that dismisses the note); every plugin test moved to API 0.7; the index's `make check`, the template's `make test`/`rust-unit`/`arm-smoke`, mww's `make test` |
