@@ -67,6 +67,7 @@ aioesphomeapi, wyoming, aiosendspin, noiseprotocol, aiohttp):
                                                    #   (HASSMIC_FAKE_AMBTEMP: a stand-in atsd, HASSMIC_AMBTEMP_TIMES), the
                                                    #   audio jack (HASSMIC_FAKE_JACK: a stand-in switch)
 .venv/bin/python tests/fake_ha_esphome_buttons.py  #   runs cancelled while HA thinks or streams, the "Button" event entity
+.venv/bin/python tests/fake_ha_esphome_media.py  #   play_media in a listening request waits for it; pipeline timeout tells HA (issue #519)
 .venv/bin/python tests/fake_ha_esphome_address.py  #   a link that reads nothing stalls only itself, a new address: links
                                                    #   closed, mDNS announced again
 .venv/bin/python tests/fake_ha_bt_chime.py         # a phone connects (HASSMIC_FAKE_PHONE): chime and words apart

@@ -8740,3 +8740,22 @@ setting that is there at 4-7 % of the looks, the new one at none.
       or a saved name.
 - [ ] Voice profiles with a released plugin: Speaker ID 0.4.0, the newest listed, has no `enroll_N`.
 - [ ] Not tried on an Echo.
+
+## play_media arriving just after the wake word (2027-01-02, issue #519)
+
+- [x] A Dot 2 with an automation calling `media_player.play_media` when the satellite went idle: 40 ms after the next
+      wake word, the media arrived while the request was LISTENING.  `media_start` finished the pipeline (LISTENING ->
+      IDLE), and `core_tts_begin` stopped the mic stream; the media's end or the request's reply then left the state
+      LISTENING again with no audio streaming.  The wake word's request had been aborted while streaming, so
+      `core_pipeline_finish` sent Home Assistant nothing; its run stayed in "listening" and ignored the next wake words
+      even after the Echo's 30 s `pipeline timeout` ended it here.
+- [x] `play_media` (not an announcement) arriving in LISTENING is held (`pending_play`, `proto_esphome.c` `tick`) and
+      started once the state is IDLE; one that began fetching before the request and reaches `tts_begin` in LISTENING
+      (`job->deferred`) is held the same way instead of taking the mic through `core_tts_begin`.  A media stop drops
+      what waits.
+- [x] `pipeline timeout` (`main.c`): when `streaming` is already off, `proto->cancel()` aborts the run at Home
+      Assistant before `core_pipeline_finish()`, so its run ends too.  `HASSMIC_PIPELINE_TIMEOUT` for tests.
+- [x] `tests/fake_ha_esphome_media.py`: play_media 40 ms into a listening run (request keeps streaming, reply plays,
+      media plays afterwards whole), and a THINKING run that times out (Home Assistant gets the abort, the next wake
+      word starts a run).  `fake_ha_esphome.py`, `fake_ha_esphome_buttons.py`, `fake_ha_esphome_timers.py`,
+      `fake_ha_stop_word.py` pass.  Not tried on an Echo.

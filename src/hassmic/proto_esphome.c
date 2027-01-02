@@ -246,6 +246,11 @@ static void home_subscribe(int c);                   /* zone.home: Home Assistan
 static void home_state(const char *attr, const char *v);
 static atomic_int media_busy;
 static struct media_job *media_cur;    /* lock held: the job holding media_busy, for cancel() */
+/* lock held: Home Assistant's play_media that came while a request was starting (LISTENING, issue #519).  It
+ * waits for the run to end instead of cutting the request's audio (media_start used to finish the pipeline, and the
+ * abort sent to Home Assistant left the new run listening with no stream after its events, until the timeout ended it
+ * here alone); tick starts it once nothing of ours is open.  The newest one replaces the one waiting */
+static struct { char url[HTTP_URL_MAX]; int media, on; } pending_play;
 
 /* ---------------------------------------------------------------- framing (the messages' protobuf: pb.h) */
 
@@ -1504,6 +1509,7 @@ struct media_job {
                                          * the state; the thread queues no more audio (tts_begin refuses, the decoders
                                          * stop: job_gone) and only calls core_tts_abandoned if its audio had begun */
     int began;                          /* lock held: its audio is queued (tts_begin) */
+    int deferred;                       /* lock held: a request opened before its audio began: play_media waits for it */
     int reply;                          /* a run's reply, the only job cancel() lets go of */
     int fed, failed;                    /* decoder thread: any whole frames, any read error.  A WAV begins at its header */
 };
@@ -1593,6 +1599,10 @@ static int tts_begin(struct media_job *job, unsigned rate, unsigned ch)    /* -1
 {
     pthread_mutex_lock(&core_lock);
     int ok = !job->aborted;
+    /* a request started between media_start and its first audio (issue #519): the media waits for it instead of taking
+     * the microphone from it in core_tts_begin (in the log: media: WAV, idle -> listening, speaking, then the request
+     * never streams and times out) */
+    if (ok && !job->reply && !job->announce && core_state() == LISTENING) { job->deferred = 1; ok = 0; }
     if (ok) { job->began = 1; core_tts_begin(rate, ch, job->media); }
     pthread_mutex_unlock(&core_lock);
     return ok ? 0 : -1;
@@ -1680,7 +1690,7 @@ static int play_mp3(struct media_job *job, int fd, const unsigned char *head, si
         n -= info.frame_bytes; memmove(in, in + info.frame_bytes, n);
     }
     free(m);
-    if (!began) fprintf(stderr, "media: no MP3 audio found\n");
+    if (!began && !job->deferred) fprintf(stderr, "media: no MP3 audio found\n");
     return began ? 0 : -1;
 }
 
@@ -1824,9 +1834,18 @@ static void *media_thread(void *arg)
         if (job->start_conversation && ok) core_restart_after();
         if (!began) { PB(b, 8); pb_uint(&b, 1, 0); send_va(VA_ANNOUNCE_FINISHED, &b); announcing = 0; announce_done(); }
     }
+    if (job->deferred && !pending_play.on) {
+        /* a request opened before its audio: play_media now waits for that run (tick starts it), as if it arrived then */
+        snprintf(pending_play.url, sizeof pending_play.url, "%s", job->url[1][0] ? job->url[1] : job->url[0]);
+        pending_play.media = job->media; pending_play.on = 1;
+        LOGT(LOG_REQUESTS, "media: play_media waits for the request open\n");
+    }
     /* tts_expected before the pipeline's end, which may start the next run.  Left set, a reply that failed ahead of its
      * audio (no answer, a 404, an MP3 stalled before its first frame) was lost: TTS_END took it for one still coming */
-    if (!began) { media_playing = 0; tts_expected = 0; send_mp_state(); core_pipeline_finish(); atomic_store(&media_busy, 0); }
+    if (!began) {
+        media_playing = 0; tts_expected = 0; send_mp_state(); atomic_store(&media_busy, 0);
+        if (!job->deferred) core_pipeline_finish();
+    }
     pthread_mutex_unlock(&core_lock);
     if (began) core_tts_end();          /* played() below finishes the job once the audio is out */
     free(job);
@@ -1839,6 +1858,15 @@ static int media_start(const char *url0, const char *url1, int announce, int sta
 {
     struct media_job *job = calloc(1, sizeof *job); pthread_t t;
     if (!job) return -1;
+    /* Home Assistant's media while a request is starting waits for it: cutting the run here aborted the request
+     * (issue #519) */
+    if (!is_reply && !announce && core_state() == LISTENING) {
+        snprintf(pending_play.url, sizeof pending_play.url, "%s", url1);
+        pending_play.media = media; pending_play.on = 1;
+        LOGT(LOG_REQUESTS, "media: play_media waits for the request open\n");
+        free(job); return 0;
+    }
+    if (!is_reply) pending_play.on = 0;                 /* a direct start replaces one that waited */
     if (atomic_exchange(&media_busy, 1)) {              /* one at a time: refuse, the running one finishes first */
         log_private("media: busy, dropped %s", url1);
         if (announce) { PB(b, 8); pb_uint(&b, 1, 0); send_va(VA_ANNOUNCE_FINISHED, &b); }
@@ -2213,6 +2241,12 @@ static void run_ended(void)                                 /* lock held: Home A
  * run's: dropped, and still counted as one left (run_seen 0) */
 static void tick(void)
 {
+    if (pending_play.on && core_state() == IDLE && !atomic_load(&media_busy)) {
+        char url[HTTP_URL_MAX]; int media = pending_play.media;
+        snprintf(url, sizeof url, "%s", pending_play.url);
+        pending_play.on = 0;
+        if (media_start("", url, 0, 0, 0, media) != 0) { pending_play.on = 0; send_mp_state(); }
+    }
     if (!left_until || now_ms() < left_until) return;
     left_until = 0;
     if (!core_run_open()) return;
@@ -2399,6 +2433,7 @@ static void on_mp_command(const unsigned char *p, const unsigned char *end)
         if (media_cur && !media_cur->began) media_stop_early();
         else core_tts_flush();
     }
+    if (has_cmd && cmd == MP_CMD_STOP && pending_play.on) { pending_play.on = 0; send_mp_state(); }
     if (has_cmd && cmd == MP_CMD_STOP) core_alarm_stop("media player stop");     /* as "Stop ringing" does, for automations */
     /* what a music plugin plays (4.7): Home Assistant's media player is its remote as the button is.  Sendspin's and a
      * phone's stay theirs (Music Assistant, the phone), as before */
@@ -2735,7 +2770,7 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
          * still sends for it is dropped (cancelled: until the next run's RUN_START), a reply not begun too (one that plays
          * goes on, as before).  One request lost, not two.  With no run open nothing goes out and nothing is dropped:
          * an idle unsubscribe leaves the next run's events alone (they need not open with a RUN_START) */
-        if (!sub) { int open = core_run_open(); tts_expected = tts_streamed = 0; reply_run = REPLY_NONE; core_link(1, 0); if (open) cancelled = 1; }
+        if (!sub) { int open = core_run_open(); tts_expected = tts_streamed = 0; reply_run = REPLY_NONE; pending_play.on = 0; core_link(1, 0); if (open) cancelled = 1; }
         va_fd = sub ? reply_fd : -1;
         va_wake_audio = sub && (flags & SUB_WAKE_WORD_AUDIO) && core_local_wake;
         if (sub) core_link(1, 1);
@@ -2901,7 +2936,7 @@ done:
     }
     memset(&clients[slot].tx, 0, sizeof clients[slot].tx); memset(&clients[slot].rx, 0, sizeof clients[slot].rx);
     for (int i = 0; i < MAX_CLIENTS; i++) n += clients[i].fd >= 0;
-    if (va_fd == fd) { va_fd = -1; va_wake_audio = 0; tts_expected = tts_streamed = 0; reply_run = REPLY_NONE; runs_left = 0; run_seen = 1; left_until = 0; core_link(n > 0, 0); }
+    if (va_fd == fd) { va_fd = -1; va_wake_audio = 0; tts_expected = tts_streamed = 0; reply_run = REPLY_NONE; runs_left = 0; run_seen = 1; left_until = 0; pending_play.on = 0; core_link(n > 0, 0); }
     else if (!n) core_link(0, 0);
     pthread_mutex_unlock(&core_lock);
     out_close(q);                       /* before serve_thread closes fd: the writer must not write to a reused number */

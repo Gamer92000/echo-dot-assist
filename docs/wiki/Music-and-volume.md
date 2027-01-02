@@ -32,6 +32,9 @@ Playing *on* a Bluetooth speaker has [a page of its own](Bluetooth-speaker.md), 
 **One source plays at a time, and the newest wins.** A phone that starts playing over Bluetooth pauses Music
 Assistant (the whole group the Echo is in), and Music Assistant starting on the Echo pauses the phone.
 
+`media_player.play_media` that arrives as you say the wake word waits until the request and its reply are over, then
+plays. Until 2 January 2027 it cut the request off, and the Echo ignored the next wake words for half a minute.
+
 To stop or carry on:
 
 - **"Alexa, stop"** (your wake word, then "stop") pauses the music. More in
