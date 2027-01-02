@@ -963,7 +963,7 @@ static void send_light_entities(void)
 static int listed(int key)
 {
     switch (key) {
-    case KEY_MIC_LEVEL: case KEY_DENOISE: case KEY_BT_ANNOUNCE: case KEY_BT_LANG: case KEY_ADB_WIFI: case KEY_ARB_JOIN: case KEY_SS_UNPAIRED:
+    case KEY_DENOISE: case KEY_BT_ANNOUNCE: case KEY_BT_LANG: case KEY_ADB_WIFI: case KEY_ARB_JOIN: case KEY_SS_UNPAIRED:
     case KEY_SOUND_DETECTION: case KEY_WIFI_MOTION_ON: case KEY_SOC_TEMP: case KEY_CPU_USAGE: return 0;
     case KEY_SENDSPIN_TOKEN: return core_sendspin_port != 0;
     case KEY_SOUND: return settings_on("sound_detection");
@@ -1093,6 +1093,9 @@ static int plugin_command(unsigned type, const unsigned char *p, const unsigned 
 
 static void send_setting_entities(void)
 {
+    { PB(b, 256); pb_str(&b, 1, "mic_level"); pb_fixed32(&b, 2, KEY_MIC_LEVEL); pb_str(&b, 3, "Mic level"); pb_str(&b, 5, "mdi:microphone-plus");
+      pb_float(&b, 6, MICGAIN_LEVEL_MIN); pb_float(&b, 7, MICGAIN_LEVEL_MAX); pb_float(&b, 8, 1); pb_uint(&b, 10, 1); pb_str(&b, 11, "dBFS");
+      pb_uint(&b, 12, 2); send_msg(LIST_NUMBER, &b); }
     static const char *const eq_ids[] = { "equalizer_bass", "equalizer_mid", "equalizer_treble" };
     static const char *const eq_labels[] = { "Equalizer bass", "Equalizer mid", "Equalizer treble" };   /* sort together in HA */
     for (int i = 0; i < 3; i++) {       /* like the Alexa app's sliders */

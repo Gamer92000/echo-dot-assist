@@ -29,6 +29,7 @@ part they need, as the table says).
 | **Mute** | No microphone audio leaves the Echo, not even when Home Assistant asks to continue a conversation. An announcement still plays. |
 | **Do not disturb** | Announcements from Home Assistant are dropped. The ring flashes purple when you switch it on. |
 | **Wake sound** | A select: Off, On or Automatic (no tone when you go straight on after the wake word). Off keeps the sound you chose. See [The wake sound](Talking-to-your-Echo.md#the-wake-sound). It was a switch until 2026-12-07. |
+| **Mic level** | How loud your speech reaches the voice assistant, −35 to −15 dBFS; the Echo adjusts its gain to match. Default −26 dBFS. See [Talking to your Echo](Talking-to-your-Echo.md#when-something-goes-wrong). |
 | **Equalizer** (bass, mid, treble) | −6 to +6 dB each. Amazon's own equalizer, on everything the Echo plays. |
 | **LED auto brightness**, **LED brightness** | Setting a level holds the ring at that level and switches auto brightness off. On an Echo Show: the brightness of the light band, with no automatic. |
 | **Clock display**, **Clock brightness**, **Clock auto brightness**, **Clock face**, **12-hour clock**, **Timers on the clock**, the action `clock_show` | Echo Dot with clock only: what its display shows and how bright it is. See [Light ring](Light-ring.md#echo-dot-with-clock-the-clock-display). |
@@ -116,7 +117,6 @@ Home Assistant icon beside their name there. Among those Home Assistant does not
 
 | Setting | Where | Default | More |
 |---|---|---|---|
-| **Mic level**: how loud your speech reaches the voice assistant, −35 to −15 dBFS; the Echo adjusts its gain to match | Voice › Microphone | −26 dBFS | [Talking to your Echo](Talking-to-your-Echo.md#when-something-goes-wrong) |
 | **Noise reduction**: Low, Medium and High take the background down by up to 6, 9 or 12 dB, in what the voice assistant gets | Voice › Microphone | off | [Talking to your Echo](Talking-to-your-Echo.md#when-something-goes-wrong) |
 | **Wake sound removal** (experimental) | Voice › Wake sound | off | [Wake sound removal](Talking-to-your-Echo.md#wake-sound-removal) |
 | **Wake word in the request** | Voice › Requests | off | [Wake word in the request](Talking-to-your-Echo.md#wake-word-in-the-request) |

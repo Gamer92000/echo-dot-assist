@@ -223,16 +223,17 @@ async def main():
 
         # Home Assistant: the lean list, and what the page changes
         ha, by, states = await ha_connect()
-        page_only = {"mic_level", "noise_reduction", "sound_detection", "debug_access_adb", "join_arbitration_network", "online_updates",
+        page_only = {"noise_reduction", "sound_detection", "debug_access_adb", "join_arbitration_network", "online_updates",
                      "bluetooth_announcements", "bluetooth_announcement_language", "soc_temperature", "cpu_usage", "wifi_motion_detection",
                      "speaker_gain", "screen_adaptive_colour"}
-        check(not page_only & set(by) and {"wake_sound", "mute", "do_not_disturb", "firmware", "equalizer_bass", "led_brightness"} <= set(by),
+        check(not page_only & set(by) and {"mic_level", "wake_sound", "mute", "do_not_disturb", "firmware", "equalizer_bass", "led_brightness"} <= set(by),
               f"Home Assistant lists the lean set only: {sorted(set(by))}")
         check("sound" in by and "last_request_whispered" in by and "arbitration_peers" in by and "arbitration_key" in by,
               "features that are on: their entities (sound, whisper, arbitration)")
-        r = b.set(mic_level=-30, wake_sound="off"); await until(lambda: states.get(by["wake_sound"].key) == "Off")
+        r = b.set(mic_level=-30, wake_sound="off"); await until(lambda: states.get(by["wake_sound"].key) == "Off" and states.get(by["mic_level"].key) == -30)
         check(r.get("applied") == 2 and cfg().get("mic_level") == "-30" and cfg().get("wake_sound") == "off", f"set two, saved: {r}")
-        check(states.get(by["wake_sound"].key) == "Off", f"Home Assistant shows it at once: {states.get(by['wake_sound'].key)}")
+        check(states.get(by["wake_sound"].key) == "Off" and states.get(by["mic_level"].key) == -30,
+              f"Home Assistant shows both at once: {states.get(by['wake_sound'].key)}, {states.get(by['mic_level'].key)}")
         r = b.set(mic_level=5, nope=1, noise_reduction="loud")
         check(r["applied"] == 0 and r["errors"].count("\n") == 3 and cfg().get("mic_level") == "-30", f"out of range, unknown, wrong choice: refused: {r['errors']!r}")
 
