@@ -917,6 +917,53 @@ wifi_awake() {
     awake_said=$r
 }
 
+# >>> forcespeaker (tests/unit/forcespeaker_test.py)
+# The built-in speaker whatever the jack detector says (seen on an Echo Dot 3: it reports a plug with the jack empty).
+# Setting force_speaker=on in state/config; off or gone: stock behaviour within 10 s.  Amazon's mixer reads the jack from
+# two sysfs files (libaudioCtrl.so); a file saying "0" is bind-mounted over both, and the mixer then takes its own speaker
+# path and unmutes the amplifier.  Nothing of Amazon's is changed, and a reboot undoes the mounts: only this script puts
+# them back.  Applied at startup (firewall, before the mixer starts) and looked at every netwatch round.
+SPK_ZERO=/dev/hm-noplug
+SPK_H2W=/sys/devices/virtual/switch/h2w/state; SPK_ACC=/sys/bus/platform/drivers/Accdet_Driver/accdet_plugged
+spk_n=0; spk_fix=0
+spk_on() { case "$(grep '^force_speaker=' $(cfg) 2>/dev/null | tail -n 1)" in force_speaker=on) return 0;; esac; return 1; }
+spk_mounted() { grep -q " $SPK_H2W " /proc/mounts 2>/dev/null || grep -q " $SPK_ACC " /proc/mounts 2>/dev/null; }
+spk_mount() {
+    local f g m= new=
+    spk_on || return 1
+    spk_mounted && m=1
+    { echo 0 > $SPK_ZERO && chmod 644 $SPK_ZERO; } || return 1
+    for f in $SPK_H2W $SPK_ACC; do
+        [ -e $f ] || continue
+        if grep -q " $f " /proc/mounts 2>/dev/null; then m=1; continue; fi
+        if mount -o bind $SPK_ZERO $f; then m=1 new="$new $f"
+        else for g in $new; do umount $g; done; return 1; fi
+    done
+    [ -n "$new" ]
+}
+spk_mixer() { stop mixer; sleep 1; start mixer; }
+force_speaker() {
+    local od
+    if spk_on; then
+        if spk_mount; then echo "force-speaker: on, the jack reads empty for the mixer"; spk_n=0; spk_fix=0; fi
+        spk_mounted || return 0
+        # looked at now and once a minute: a mixer that started before the mounts, or heard the jack's event, is on AUX
+        if [ $((spk_n % 6)) = 0 ] && [ $spk_fix -lt 3 ]; then
+            od=$(/system/bin/audio_manager_get_prop OutputDevice 2>/dev/null | tail -n 1)
+            case "$od" in AUX*)
+                spk_fix=$((spk_fix + 1))
+                echo "force-speaker: the mixer was on AUX, restarted ($spk_fix of 3)"
+                spk_mixer;;
+            esac
+        fi
+        spk_n=$((spk_n + 1))
+    elif spk_mounted; then
+        for f in $SPK_ACC $SPK_H2W; do grep -q " $f " /proc/mounts 2>/dev/null && umount $f; done
+        echo "force-speaker: off, the jack detector decides again"; spk_mixer
+    fi
+}
+# <<< forcespeaker
+
 # While the settings page switches networks or sets the address (wifi.sh holds its lock), the link is that script's
 # business: no wifisvc.
 # Whenever the address changes, wifi.sh writes down which network the Echo is on, for the page: wpa_supplicant can also
@@ -929,6 +976,7 @@ netwatch() {
         clock_set
         tz_set
         fwcheck
+        force_speaker
         if f=$(take mdns); then
             why=$(dd if=$f bs=60 count=1 2>/dev/null | tr -cd 'a-zA-Z0-9 '); rm -f $f
             [ -f $AVAHI_SVC ] && { echo "mDNS: announcing again (${why:-asked for}), avahi restarted"; avahi_start; }
@@ -1778,6 +1826,7 @@ fi
 
 case "$1" in
 firewall)
+    spk_mount                                           # before the mixer starts, if it can (force_speaker)
     quiet
     [ -f $D/wifi.sh ] && sh $D/wifi.sh clean           # a Wi-Fi request from before this start is nobody's
     rm -f /data/local/hassmic/state/reboot             # nor a reboot: it would reboot every boot

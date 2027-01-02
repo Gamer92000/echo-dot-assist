@@ -17,6 +17,7 @@ Playing *on* a Bluetooth speaker has [a page of its own](Bluetooth-speaker.md), 
 - [Volume](#volume)
 - [Separate volumes](#separate-volumes)
 - [Speaker gain: louder than full volume](#speaker-gain-louder-than-full-volume)
+- [Force the built-in speaker](#force-the-built-in-speaker)
 - [Equalizer](#equalizer)
 - [Home Assistant on HTTPS](#home-assistant-on-https)
 - [When something goes wrong](#when-something-goes-wrong)
@@ -217,6 +218,18 @@ Other models have no Speaker gain.
 > gain.
 
 For the same reason, Speaker gain is not copied to other Echos with the settings.
+
+## Force the built-in speaker
+
+**Sound › Force built-in speaker** (off by default): plays through the Echo's own speaker even when the 3.5 mm jack
+detector reports a cable plugged in. It is for an Echo whose jack detector is stuck: with the jack empty it still reads
+"plugged in", so Amazon's mixer sends all audio to AUX and the built-in speaker's amplifier stays muted.
+
+When on, the Echo presents an empty jack to Amazon's mixer and unmutes its speaker. While it is on, the 3.5 mm jack
+never plays, even with a cable connected. Switching it on or off restarts Amazon's audio mixer, so sound and the
+microphone drop out for a few seconds. Your Echo's files are left untouched; a reboot restores stock behaviour until
+the setting is applied again. On models without a jack (the Echo Dot 5), or without Amazon's mixer (the Echo Shows and
+the Echo Input), the switch is not shown.
 
 ## Equalizer
 

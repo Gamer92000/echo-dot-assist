@@ -9,6 +9,7 @@ const struct board board = {
     .product = "Echo 2 (hassmic)",
     .default_name = "Echo 2",
     .codename = "radar",
+    .audio_mixer = 1,
 
     /* mtk-kpd: action (•) = KEY_HELP, mic mute = KEY_MUTE (and a volume key); "keys": volume ± (donut's event3 does
      * not exist here, so no button worked) */

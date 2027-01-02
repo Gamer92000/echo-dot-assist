@@ -25,6 +25,7 @@ const struct board board = {
     .product = "Echo Dot 4 (hassmic)",
     .default_name = "Echo Dot 4",
     .codename = "brownie",
+    .audio_mixer = 1,
 
     /* gpio-keys: volumeup KEY_VOLUMEUP, volumedown KEY_VOLUMEDOWN, action KEY_HELP, as cannoli's and laser's.
      * Resolve names, not event numbers: runtime probe order is unknown. */

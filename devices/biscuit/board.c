@@ -9,6 +9,7 @@ const struct board board = {
     .product = "Echo Dot 2 (hassmic)",
     .default_name = "Echo Dot 2",
     .codename = "biscuit",
+    .audio_mixer = 1,
 
     /* event1 "mtk-kpd": action (•) = KEY_HELP, mic mute = KEY_MUTE, volume down; event2 "keys": volume ± (getevent -il) */
     .keypad = "/dev/input/event1",

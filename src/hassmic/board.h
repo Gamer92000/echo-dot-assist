@@ -12,6 +12,8 @@ struct board {
                                        root's main.sh backlight applies the screen brightness settings */
     int adaptive_colour;            /* Fire OS's "Adaptive Color" (binder service ambientdisplayinfo, the picture quality HAL):
                                        athena; root's main.sh backlight applies the setting (device.conf ADAPTIVE_COLOUR) */
+    int audio_mixer;                /* Amazon's mixer daemon (audio_mixer.c): root's main.sh force_speaker can bind-mount an
+                                       empty jack over its sysfs files */
     /* identity towards Home Assistant and Music Assistant */
     const char *model;              /* ESPHome device info "model", Wyoming description */
     const char *project;            /* ESPHome "project_name" */
