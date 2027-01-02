@@ -481,6 +481,17 @@ static int mdns_refresh(void)
     if (statefile_commit(&s)) { fprintf(stderr, "encryption: cannot update %s\n", path); return -1; }
     return 0;
 }
+int esphome_mdns_refresh(void)        /* any thread: the owner's note changed the Sendspin name */
+{
+    /* as esphome_mdns_check: a key set or cleared meanwhile wrote the file too, and ours may have landed over it */
+    int k;
+    pthread_mutex_lock(&core_lock); if (!key_read) key_load(); k = have_key; pthread_mutex_unlock(&core_lock);
+    for (;;) {
+        int rc = mdns_refresh(), was = k;
+        pthread_mutex_lock(&core_lock); k = have_key; pthread_mutex_unlock(&core_lock);
+        if (rc || k == was) return rc;
+    }
+}
 
 /* no lock held (radio.c's thread): see core.h */
 int esphome_mdns_check(void)

@@ -5,8 +5,11 @@
 
 #include <stddef.h>
 
+#define NOTE_MAX 80                 /* bytes; the page cuts at a character's end */
+
 void web_note_load(void);                       /* at startup, before Bluetooth can advertise */
 void web_bluetooth_name(char *out, size_t cap); /* note if opted in and nonempty, otherwise the fixed name */
+void web_sendspin_name(char *out, size_t cap);  /* note if nonempty, otherwise the fixed name */
 
 struct web_hooks {
     void (*attention)(int what);        /* something waits for the action button: show it on the ring.  1 a login or

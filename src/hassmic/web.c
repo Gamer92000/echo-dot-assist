@@ -70,6 +70,7 @@
 #include "hash.h"
 #include "improv.h"
 #include "a2dp.h"
+#include "sendspin.h"
 #include "mww.h"
 #include "plugin.h"
 #include "plugin_net.h"
@@ -217,7 +218,6 @@ static char start_id[17];           /* new at every start: the page knows a rest
  * unsigned hello, as the name is, since the login page is where it helps most (which Echo's button to press): a
  * location, readable to anyone on the LAN who asks.  Not in exports: it is this Echo's, as the name.  Own lock: hello
  * runs on every connection thread without lk */
-#define NOTE_MAX 80                 /* bytes; the page cuts at a character's end */
 static pthread_mutex_t note_lk = PTHREAD_MUTEX_INITIALIZER;     /* note[] only: never held over the flash */
 static pthread_mutex_t note_save_lk = PTHREAD_MUTEX_INITIALIZER; /* one save at a time: file and note[] in one order */
 static char note[NOTE_MAX + 1];
@@ -1507,17 +1507,30 @@ void web_bluetooth_name(char *out, size_t cap)
     } else snprintf(out, cap, "%s", core_name);
 }
 
+void web_sendspin_name(char *out, size_t cap)
+{
+    pthread_mutex_lock(&note_lk);
+    snprintf(out, cap, "%s", note[0] ? note : core_name);
+    pthread_mutex_unlock(&note_lk);
+}
+
 /* 0, or -1 when it could not be written (the note in memory stays the old one) */
 static int note_save(const char *s, size_t len)
 {
-    char p[300], t[NOTE_MAX + 2]; int e;
+    char p[300], t[NOTE_MAX + 2]; int e, changed = 0;
     note_clean(t, s, len);
     snprintf(p, sizeof p, "%s/note", state_dir());
     pthread_mutex_lock(&note_save_lk);         /* the fsync without note_lk: every hello would wait on the flash */
     if (!t[0]) e = unlink(p) && errno != ENOENT ? -1 : 0;
     else { size_t n = strlen(t); t[n] = '\n'; e = statefile_write(p, 0600, t, n + 1); t[n] = 0; }
-    if (!e) { pthread_mutex_lock(&note_lk); memcpy(note, t, strlen(t) + 1); pthread_mutex_unlock(&note_lk); a2dp_name_changed(); }
+    if (!e) {
+        pthread_mutex_lock(&note_lk); changed = strcmp(note, t) != 0; memcpy(note, t, strlen(t) + 1); pthread_mutex_unlock(&note_lk);
+    }
     pthread_mutex_unlock(&note_save_lk);
+    if (!e) {
+        a2dp_name_changed();
+        if (changed) { core_mdns_refresh(); sendspin_name_changed(); }
+    }
     return e;
 }
 

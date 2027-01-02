@@ -923,7 +923,10 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   it, `state/note`, issue #153: web.c, in the unsigned hello, not exported; the page labels other Echos and Drop In
   peers by theirs (app.js `peerLabel`, screen.c `peer_labels` from the peer's hello), and setting
   `bluetooth_note_name` (off, not exported: anyone in range reads it) makes it the Bluetooth name, `web_bluetooth_name`,
-  live: a2dp.c `class_eir`, improv.c `advertise`, `a2dp_name_changed` wakes the controller's thread); `-n` only for the PC
+  live: a2dp.c `class_eir`, improv.c `advertise`, `a2dp_name_changed` wakes the controller's thread); the note is also
+  the Sendspin player name whenever set, `web_sendspin_name`: sendspin.c's client/hello `name`, the `_sendspin._tcp`
+  TXT `name` (XML escaped), live through `sendspin_name_changed` (a `client/goodbye restart`) and `core_mdns_refresh`
+  (proto_esphome.c `esphome_mdns_refresh`); `-n` only for the PC
   (no MAC).  Old `state/name`/`state/node` are deleted at start, hassmic.conf `NAME` is ignored.  `state/restart`
   (its text says why: wake word engine), which root's `ota_watch` turns into `stop hassmic; start hassmic`.
   Identify (`POST /api/identify`, HA button `identify`, device class identify): `core_identify` sets `zzz_rainbow`

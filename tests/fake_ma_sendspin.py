@@ -363,6 +363,49 @@ async def unpaired_switch(env, state):
         proc.terminate(); await server.close()
 
 
+async def note_name(env, state):
+    # ---- the owner's note as the Sendspin player name (issue #514): the hello's name and the _sendspin._tcp TXT name
+    # follow it, and a note set or cleared while the server is connected is seen without a restart.  The fixed
+    # ESPHome identity (node, friendly name) stays.
+    open(os.path.join(state, "sendspin.unpaired"), "w").write("1")
+    port, http, web, srv = 16992, 16993, 16994, 16995
+    mdns = os.path.join(state, "mdns.service")
+    with open(mdns, "w") as f:                       # what root's main.sh writes at boot (-S)
+        subprocess.run([f"{ROOT}/build/hassmic-host", "-P", "esphome", "-S"], env=env, stdout=f, check=True)
+    proc, log = player(state, port, http, dict(env, HASSMIC_MDNS_FILE=mdns), web=web)
+    page = Browser(web)
+    fixed = page.hello["name"]
+    check(await asyncio.to_thread(page.login_with_button, proc), "note name: settings page logged in")
+    loop = asyncio.get_running_loop()
+    server = server_of(loop, Identity.generate(), "fake-ma", InMemoryServerPairingStore())
+    added = asyncio.Queue()
+    server.add_event_listener(lambda _s, ev: isinstance(ev, ClientAddedEvent) and added.put_nowait(ev.client_id))
+    try:
+        await server.start_server(port=srv, discover_clients=False)
+        dial(server, f"ws://127.0.0.1:{port}/sendspin")
+        cid = await asyncio.wait_for(added.get(), 15)
+        client = server.get_client(cid)
+        await approve(server, cid)
+        await until(lambda: client.role("player@v1") is not None)
+        check(client.info.name == fixed and f"<txt-record>name={fixed}</txt-record>" in open(mdns).read(),
+              f"no note: the fixed name in hello and mDNS ({client.info.name!r})")
+        r = await asyncio.to_thread(page.call, "POST", "/api/note", "Küche <3".encode())
+        check(r[0] == 200 and await until(lambda: server.get_client(cid) is not None and (c := server.get_client(cid)).info_or_none
+                                             and c.info.name == "Küche <3", 15),
+              f"note set: the reconnected hello carries it ({server.get_client(cid).info.name if server.get_client(cid) and server.get_client(cid).info_or_none else None!r})")
+        check(f"<txt-record>name=Küche &lt;3</txt-record>" in open(mdns).read(), "note in the mDNS TXT record, XML escaped")
+        check(page.hello["name"] == fixed and page.hello["node"].startswith("echo-dot-3") and
+              f"friendly_name={fixed}<" in open(mdns).read() and f"<name>{page.hello['node']}</name>" in open(mdns).read(),
+              "the ESPHome node name and friendly name stay fixed")
+        r = await asyncio.to_thread(page.call, "POST", "/api/note", b"")
+        check(r[0] == 200 and await until(lambda: server.get_client(cid) is not None and (c := server.get_client(cid)).info_or_none
+                                             and c.info.name == fixed, 15),
+              f"note cleared: the reconnect brings the fixed name back ({server.get_client(cid).info.name if server.get_client(cid) and server.get_client(cid).info_or_none else None!r})")
+        check(f"<txt-record>name={fixed}</txt-record>" in open(mdns).read(), "and the mDNS TXT record with it")
+    finally:
+        proc.terminate(); await server.close()
+
+
 CHECK_QUIET, CHECK_VOICE, CHECK_TAIL = 2.0, 6.0, 2.0      # the capture of stop_checked, looped: s
 
 
@@ -789,7 +832,7 @@ async def main():
         return lines
     parts = [part(paired), part(server_restart), part(unpaired_off), part(unpaired_switch), part(stop_music),
              part(lambda env, state: stop_music(env, state, quiet=True)), part(stop_checked),
-             part(lambda env, state: stop_checked(env, state, "off")), part(lambda env, state: stop_checked(env, state, "low")), part(stale_link), part(same_key)] + ([part(multichannel)] if V14 else [])
+             part(lambda env, state: stop_checked(env, state, "off")), part(lambda env, state: stop_checked(env, state, "low")), part(stale_link), part(same_key), part(note_name)] + ([part(multichannel)] if V14 else [])
     for lines in await asyncio.gather(*parts):
         print("\n".join(lines))
     print("FAILED" if check.failed else "all good")

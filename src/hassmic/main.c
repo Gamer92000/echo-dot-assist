@@ -1473,6 +1473,8 @@ static atomic_llong dnd_clear_at;
 #define IDENTIFY_MS 10000
 static atomic_llong identify_until;
 int esphome_mdns_check(void);
+int esphome_mdns_refresh(void);
+int core_mdns_refresh(void) { return proto == &proto_esphome ? esphome_mdns_refresh() : 0; }
 int core_mdns_check(void) { return proto == &proto_esphome ? esphome_mdns_check() : 0; }
 
 int core_ha_peers(uint32_t *addr, int max)
@@ -5412,6 +5414,7 @@ int main(int argc, char **argv)
     if (!print_mdns) fprintf(stderr, "name: %s (node %s)\n", core_name, core_node_name());
     { char eng[24];                                 /* the settings page's "Home Assistant" engine: as -w remote */
       if (core_local_wake && !settings_peek("wake_engine", eng, sizeof eng) && !strcmp(eng, "homeassistant")) core_local_wake = 0; }
+    web_note_load();                    /* before -S and Bluetooth: the note may be their name (web_bluetooth_name, web_sendspin_name) */
     if (print_mdns) { proto->print_mdns(); return 0; }
     clock_log_start();                              /* before any thread: it forks */
     settings_log_early();                           /* the log's words and detail as the owner set them, from the first line on */
@@ -5535,7 +5538,6 @@ int main(int argc, char **argv)
 
     a2dp_music_join();                                  /* first in the table: the button's order (core.h) */
     if (core_sendspin_port) sendspin_start(core_sendspin_port);
-    web_note_load();                    /* before Bluetooth: its name may be the note (bluetooth_note_name, web_bluetooth_name) */
     if (use_bt) a2dp_start(NULL);
     fake_source_start();                                /* (the tests' stand-in, HASSMIC_FAKE_SOURCE) */
     static const struct improv_hooks improv_hooks = { improv_attention, improv_authorized };

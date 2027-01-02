@@ -59,6 +59,7 @@
 #include "ws.h"
 #include "statefile.h"
 #include "json.h"
+#include "web.h"
 #define DR_FLAC_IMPLEMENTATION
 #define DR_FLAC_NO_STDIO
 #define DR_FLAC_NO_OGG
@@ -1144,11 +1145,14 @@ static void on_json(struct session *s, char *j, long long t_recv)
          * asks for it again after a re-handshake, before its server/activate (1.0 does not ask).  A model with a screen
          * also takes the track's metadata and its cover (screen.h). */
         int scr = screen_present();
-        send_json_forced(s, NULL, "{\"type\":\"client/hello\",\"payload\":{\"name\":\"%s\",\"device_info\":{\"product_name\":\"%s\","
+        char name[NOTE_MAX * 6 + 16], raw[NOTE_MAX + 128];
+        web_sendspin_name(raw, sizeof raw);
+        if (json_esc(name, sizeof name, raw) < 0) snprintf(name, sizeof name, "\"\"");
+        send_json_forced(s, NULL, "{\"type\":\"client/hello\",\"payload\":{\"name\":%s,\"device_info\":{\"product_name\":\"%s\","
                      "\"manufacturer\":\"Amazon\",\"software_version\":\"" VERSION "\"},\"supported_roles\":[\"player@v1\",\"controller@v1\"%s],"
                      "\"player@v1_support\":{\"supported_formats\":[%s],\"buffer_capacity\":%u%s},%s"
                      "\"supported_pair_methods\":%s,\"unpaired_access\":{\"enabled\":%s}}}",
-                  core_name, board.product, scr ? ",\"metadata@v1\",\"artwork@v1\"" : "", formats_json(), BUFFER_CAPACITY,
+                  name, board.product, scr ? ",\"metadata@v1\",\"artwork@v1\"" : "", formats_json(), BUFFER_CAPACITY,
                   s->spec ? "" : ",\"supported_commands\":[\"volume\",\"mute\"]",
                   scr && !s->spec ? "\"artwork@v1_support\":{\"channels\":[{\"source\":\"album\",\"format\":\"jpeg\",\"media_width\":400,\"media_height\":400}]}," : "",
                   s->spec ? "{\"pairing_psk\":{\"locations\":[\"device\"]}}" : "[{\"method\":\"pairing_psk\",\"locations\":[\"device\"]}]",
@@ -1559,10 +1563,35 @@ static void load_identity(void)
     mass_self_changed();                                /* the client id (and a set's) known now: the players asked again */
 }
 
+/* XML text escaped for avahi's service file: the note is the owner's own words */
+static void xml_esc(char *out, size_t cap, const char *s)
+{
+    size_t o = 0;
+    for (; *s && o + 6 < cap; s++) {
+        const char *r = *s == '&' ? "&amp;" : *s == '<' ? "&lt;" : *s == '>' ? "&gt;" : *s == '"' ? "&quot;" : *s == '\'' ? "&apos;" : NULL;
+        if (r) { size_t l = strlen(r); memcpy(out + o, r, l); o += l; }
+        else out[o++] = *s;
+    }
+    out[o] = 0;
+}
+
 void sendspin_mdns(int p, char *out, size_t outsz)
 {
+    char raw[NOTE_MAX + 128], esc[NOTE_MAX * 6 + 16];
+    web_sendspin_name(raw, sizeof raw);
+    xml_esc(esc, sizeof esc, raw);
     snprintf(out, outsz, "  <service><type>_sendspin._tcp</type><port>%d</port><txt-record>path=/sendspin</txt-record>"
-                         "<txt-record>name=%s</txt-record></service>\n", p, core_name);
+                         "<txt-record>name=%s</txt-record></service>\n", p, esc);
+}
+
+void sendspin_name_changed(void)
+{
+    pthread_mutex_lock(&adm_lock);
+    for (int i = 0; i < 16; i++) {
+        struct session *l = live[i];
+        if (l && l->activated && !l->pairing && !l->closing) goodbye(l, "restart");   /* the server reads the new client/hello */
+    }
+    pthread_mutex_unlock(&adm_lock);
 }
 
 void sendspin_init(void) { load_identity(); }
