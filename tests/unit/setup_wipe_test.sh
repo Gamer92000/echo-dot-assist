@@ -1,7 +1,7 @@
 #!/bin/bash
 # The Echo Shows' wipe in the guided setup, the real wipe_data, wipe_twrp, step_system of each model and the rooted menu
 # of scripts/setup.sh, with stand-ins for adb and the screen: nothing here needs an Echo, and a wipe that did not take
-# shows only long after, as crashes on the Echo (PR #92).
+# shows only long after, as crashes on the Echo (PR #92).  Before that, what each model's setup says of its files and TWRP.
 cd "$(dirname "$0")/../.."; Q=$(mktemp -d); trap 'rm -rf "$Q"' EXIT; fail=0
 ok_() { if [ "$1" = 0 ]; then echo "ok   $2"; else echo "FAIL $2"; fail=1; fi; }
 . scripts/lib/setup.sh > /dev/null 2>&1
@@ -12,6 +12,15 @@ eval "$(sed -n '/^firmware_ok() {/,/^}/p' scripts/lib/device.sh)"
 firmware_same() { [ "$SAME" = 1 ]; }      # the probe's verdict on the Echo's stock libraries (tests/unit/firmware_test.sh)
 STATE=$Q/state
 sleep() { :; }
+
+# --- what a dry run of each model says: where its firmware is, and how TWRP looks there
+for f in devices/*/setup.sh; do (
+    d=${f%/setup.sh}; d=${d#*/}; . devices/$d/device.conf; . $f; qemu_arm() { :; }
+    DRY=1 BUILD_MODE=prebuilt HOME=$Q FW=$Q DONE_IDS=
+    [[ $(step_files) == *"$FIRMWARE_FILE"*"https://ftvdb.com/echo/firmware/com.amazon.$d."* ]]; ok_ $? "$d: the address of its firmware beside its name"
+    [ -z "$SCREEN_BAND" ] || [[ $(wait_adb recovery) == *TWRP*"Echo's screen"* ]]; ok_ $? "$d: TWRP is not a white ring where there is a screen"
+    exit $fail
+) || fail=1; done
 
 # --- wipe_twrp: answers to the read-back in numbered files ($(ashell) is a subshell, a shifted array would not last)
 adb() {

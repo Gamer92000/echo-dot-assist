@@ -8,6 +8,7 @@
 
 
 XDA=https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-show-5-2nd-gen-2021-cronos.4772596/
+FTVDB=https://ftvdb.com/echo/firmware/com.amazon.cronos.android.os/c204364d8a65c6da5d60024c6334fe1e-13222532484-fire-os-6574-1-ns65741-8149-2026-09-28/
 QEMU=toolchain/qemu-arm                     # magiskpolicy runs under it, against the unpacked firmware
 QEMU_URL=https://github.com/multiarch/qemu-user-static/releases/download/v7.2.0-1/qemu-arm-static
 QEMU_SHA256=9f07762a3cd0f8a199cb5471a92402a4765f8e2fcb7fe91a87ee75da9616a806
@@ -70,7 +71,7 @@ step_tools() {
 step_files() {
     local need=()
     # the firmware, rooted Echo or not, built here or not: the boot image is made from its boot.img and policy
-    need+=($FW/$FIRMWARE_FILE $FIRMWARE_SHA256 "Fire OS $FIRMWARE_ID, from Amazon: the link is in $DDIR/README.md")
+    need+=($FW/$FIRMWARE_FILE $FIRMWARE_SHA256 "Fire OS $FIRMWARE_ID: $FTVDB")
     # the unlock's files are not asked for here: the XDA thread says which (step_unlock)
     need_files "${need[@]}" || return 1
     # the policy is patched on the PC, under qemu against the unpacked firmware (qemu_arm: scripts/lib/setup.sh)

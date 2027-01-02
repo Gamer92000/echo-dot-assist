@@ -652,9 +652,10 @@ adb_is() {
 # minute, in place of the replug every model has
 wait_adb() {
     local hint="Nothing yet? Unplug the Echo's power and plug it back in."   # not in ${2:-...}: bash quotes on its '
+    local twrp="white ring"; [ -n "$SCREEN_BAND" ] && twrp="on the Echo's screen"      # a Show has no ring
     pick_serial
     case $1 in
-    recovery) waitfor "Waiting for TWRP (white ring)|TWRP is up" "adb_is recovery" "${2:-$hint}";;
+    recovery) waitfor "Waiting for TWRP ($twrp)|TWRP is up" "adb_is recovery" "${2:-$hint}";;
     # an unlocked Echo shows fastboot as a rainbow, not the green of a stock one: people looking for green missed it
     *) waitfor "Waiting for the Echo to boot|Echo is up" "adb_is device" \
            "${2:-$hint Rainbow ring? That is fastboot on an unlocked Echo: fastboot reboot.}";;
