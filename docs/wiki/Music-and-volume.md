@@ -32,6 +32,11 @@ Playing *on* a Bluetooth speaker has [a page of its own](Bluetooth-speaker.md), 
 **One source plays at a time, and the newest wins.** A phone that starts playing over Bluetooth pauses Music
 Assistant (the whole group the Echo is in), and Music Assistant starting on the Echo pauses the phone.
 
+**Music sent while the Echo listens waits.** A `play_media` that arrives while the Echo is listening for a command
+plays when the request is over instead of ending it, so an automation that restarts a sound after the last one was cut
+does not swallow your request. "Alexa, stop" drops music that waits. An announcement or a reply still ends a request,
+as Home Assistant expects.
+
 To stop or carry on:
 
 - **"Alexa, stop"** (your wake word, then "stop") pauses the music. More in

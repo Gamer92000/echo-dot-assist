@@ -246,6 +246,18 @@ static void home_subscribe(int c);                   /* zone.home: Home Assistan
 static void home_state(const char *attr, const char *v);
 static atomic_int media_busy;
 static struct media_job *media_cur;    /* lock held: the job holding media_busy, for cancel() */
+/* lock held: a play_media that came while a request listened, or whose audio was about to begin then, started once the
+ * request has ended (issues #510, #519).  Holds no media_busy: the request's reply takes the slot first, this waits for
+ * the next free one */
+static struct media_job *media_pending;
+static int ha_run;                      /* lock held: the run last asked for has not ended at Home Assistant: a reply whose
+                                         * streamed fetch failed is fetched again at its TTS_END, ahead of media_pending */
+static int media_pending_drop(void)         /* lock held.  1: one waited */
+{
+    int had = media_pending != NULL;
+    free(media_pending); media_pending = NULL;
+    return had;
+}
 
 /* ---------------------------------------------------------------- framing (the messages' protobuf: pb.h) */
 
@@ -1602,9 +1614,42 @@ static int http_get(const char *url)    /* returns a socket positioned at the bo
     return http_get_host(host, port, path, pl);
 }
 
+/* Lock held.  The job holding media_busy: it plays nothing more (tts_begin refuses, job_gone), its thread touches no state
+ * and frees it.  Its audio begun: only a reply's (cancel).  The slot is free now, not when its fetch notices */
+static void job_let_go(struct media_job *job)
+{
+    job->aborted = 1;
+    if (job->fd >= 0) shutdown(job->fd, SHUT_RDWR);
+    media_cur = NULL;
+    announcing = 0;                         /* (a reply's: bt_try would wait for it) */
+    media_playing = 0; send_mp_state();
+    atomic_store(&media_busy, 0);
+}
+
+/* Lock held.  An announcement ends the request that listens, Home Assistant told.  Cancelled, not ended: what it still
+ * reports of the run (its STT_START on the way) would set the announcement's state, and its RUN_END end that.  With the
+ * wake word at Home Assistant the next run starts at once and its events are to count: ended */
+static void announce_over_request(void)
+{
+    if (core_local_wake) core_run_cancel(); else core_pipeline_finish();
+}
+
 static int tts_begin(struct media_job *job, unsigned rate, unsigned ch)    /* -1: let go of, it must not play */
 {
     pthread_mutex_lock(&core_lock);
+    /* Fetched before the wake word, begun after it (issue #519): the audio would take the request's microphone, and Home
+     * Assistant, told nothing, listened on for good.  Music waits as if it had come now (media_start), fetched anew: what
+     * is live is not played late.  Home Assistant's proxy serves an address again, until it makes the device's next one
+     * (ffmpeg_proxy.py drops the finished ones then): lost to such an announcement, and not to keep.  An announcement
+     * ends the request as one that comes now does */
+    if (!job->aborted && !job->reply && core_state() == LISTENING) {
+        if (job->media) {
+            struct media_job *again = media_pending ? NULL : calloc(1, sizeof *again);     /* (newer media waits: that one) */
+            if (again) { memcpy(again->url, job->url, sizeof again->url); again->media = 1; again->fd = -1; media_pending = again; }
+            LOGT(LOG_REQUESTS, "media: waits for the request to end\n");
+            job_let_go(job);
+        } else announce_over_request();
+    }
     int ok = !job->aborted;
     if (ok) { job->began = 1; core_tts_begin(rate, ch, job->media); }
     pthread_mutex_unlock(&core_lock);
@@ -1693,7 +1738,7 @@ static int play_mp3(struct media_job *job, int fd, const unsigned char *head, si
         n -= info.frame_bytes; memmove(in, in + info.frame_bytes, n);
     }
     free(m);
-    if (!began) fprintf(stderr, "media: no MP3 audio found\n");
+    if (!began && !job_gone(job)) fprintf(stderr, "media: no MP3 audio found\n");
     return began ? 0 : -1;
 }
 
@@ -1808,6 +1853,13 @@ static int play_url(struct media_job *job, int fd)
     return play_mp3(job, fd, h, 12);
 }
 
+/* Lock held.  A job ends without audio, and the pipeline with it.  Not a request that listens, which media or an
+ * announcement fetched meanwhile has nothing to do with (issue #519: a 404 ended it) */
+static void job_finish(const struct media_job *job)
+{
+    if (job->reply || core_state() != LISTENING) core_pipeline_finish();
+}
+
 static void *media_thread(void *arg)
 {
     struct media_job *job = arg; int ok = 0, began = 0;
@@ -1839,33 +1891,53 @@ static void *media_thread(void *arg)
     }
     /* tts_expected before the pipeline's end, which may start the next run.  Left set, a reply that failed ahead of its
      * audio (no answer, a 404, an MP3 stalled before its first frame) was lost: TTS_END took it for one still coming */
-    if (!began) { media_playing = 0; tts_expected = 0; send_mp_state(); core_pipeline_finish(); atomic_store(&media_busy, 0); }
+    if (!began) { media_playing = 0; tts_expected = 0; send_mp_state(); job_finish(job); atomic_store(&media_busy, 0); }
     pthread_mutex_unlock(&core_lock);
     if (began) core_tts_end();          /* played() below finishes the job once the audio is out */
     free(job);
     return NULL;
 }
 
+/* Lock held.  Starts a job's fetch and playback thread. */
+static void media_launch(struct media_job *job)
+{
+    pthread_t t;
+    announcing = job->announce; media_playing = 1; send_mp_state();
+    pthread_create(&t, NULL, media_thread, job); pthread_detach(t);
+}
+
 /* lock held.  url0 = optional chime, url1 = the media.  media: music, at the music volume (main.c); else speech, at the
- * replies' (separate volumes).  -1: refused, nothing fetched */
+ * replies' (separate volumes).  -1: refused, nothing fetched.  play_media (music) that arrives while the Echo listens
+ * waits for the request to end instead of ending it (issues #510, #519: an alarm chime replayed the moment the wake
+ * word cut the last one, or a resume automation's, killed the request).  Announcements, replies and a thinking run's
+ * media end a run as before */
 static int media_start(const char *url0, const char *url1, int announce, int start_conversation, int is_reply, int media)
 {
-    struct media_job *job = calloc(1, sizeof *job); pthread_t t;
+    struct media_job *job = calloc(1, sizeof *job);
     if (!job) return -1;
-    if (atomic_exchange(&media_busy, 1)) {              /* one at a time: refuse, the running one finishes first */
+    int wait = core_state() == LISTENING && !is_reply && !announce && media;
+    if (wait && media_cur && media_cur->media && !media_cur->began) job_let_go(media_cur);      /* newest wins: an older one still fetched */
+    if (!wait && atomic_exchange(&media_busy, 1)) {     /* one at a time: refuse, the running one finishes first */
         log_private("media: busy, dropped %s", url1);
         if (announce) { PB(b, 8); pb_uint(&b, 1, 0); send_va(VA_ANNOUNCE_FINISHED, &b); }
         free(job); return -1;
     }
-    if (!is_reply && (core_state() == LISTENING || core_state() == THINKING)) core_pipeline_finish();
+    if (media) media_pending_drop();                    /* newest wins; an announcement leaves the music waiting */
+    /* (also tts.speak and play_media's announce: announcement set, ANNOUNCE and MEDIA both 0 here) */
+    if (!is_reply && !wait && core_state() == LISTENING) announce_over_request();
+    else if (!is_reply && !wait && core_state() == THINKING) core_pipeline_finish();
     snprintf(job->url[0], sizeof job->url[0], "%s", url0); snprintf(job->url[1], sizeof job->url[1], "%s", url1);
     job->announce = announce; job->start_conversation = start_conversation; job->media = media; job->reply = is_reply; job->fd = -1;
-    media_cur = job;
-    announcing = announce; media_playing = 1; send_mp_state();
     /* private, as every media address: a reply's (tts_proxy/<token>) fetches what was answered, a media source's
      * carries its signature (authSig) */
     LOGT_PRIVATE(LOG_REQUESTS, "media: %-s%s", announce ? "announce " : "", url1);
-    pthread_create(&t, NULL, media_thread, job); pthread_detach(t);
+    if (wait) {
+        LOGT(LOG_REQUESTS, "media: waits for the request to end\n");
+        media_pending = job;
+        return 0;
+    }
+    media_cur = job;
+    media_launch(job);
     return 0;
 }
 
@@ -2123,6 +2195,10 @@ static void start_run(unsigned audio_bytes, const char *phrase, const char *id)
 {
     PB(b, 160);
     if (reply_run == REPLY_OPEN) reply_run = REPLY_REPLACED;
+    /* an older run's reply still fetched (its run failed or timed out meanwhile): begun, it took this one's microphone
+     * with Home Assistant told nothing (as issue #519) */
+    if (media_cur && media_cur->reply && !media_cur->began) job_let_go(media_cur);
+    ha_run = 1;
     tts_expected = 0; tts_url[0] = 0; if (cancelled) cancelled = 2;
     if (!run_seen) runs_left++;
     run_seen = 0; left_until = 0;
@@ -2160,7 +2236,7 @@ static void audio(const void *pcm, size_t len)
 
 static void stop(void)
 {
-    left_until = 0;
+    left_until = 0; ha_run = 0;
     PB(a, 8); pb_uint(&a, 2, 1); send_va(VA_AUDIO, &a);        /* end of audio */
     send_va(VA_REQUEST, NULL);                                 /* start = false */
 }
@@ -2171,7 +2247,7 @@ static void end_audio(void) { PB(a, 8); pb_uint(&a, 2, 1); send_va(VA_AUDIO, &a)
 
 static void cancel(void)
 {
-    left_until = 0;
+    left_until = 0; ha_run = 0;
     send_va(VA_REQUEST, NULL);                                 /* start = false: abort */
     cancelled = 1;
     /* A streamed reply can be on its way already (tool calls can follow its first words).  The fetch may be waiting on
@@ -2182,13 +2258,7 @@ static void cancel(void)
      * Q_STOP and so no VoiceAssistantAnnounceFinished: Home Assistant's announce call would wait its 5 minutes.  No
      * path reaches that today (every cancel() during an announcement follows a start_run(), which clears
      * tts_expected); kept from it whatever comes (issue #383) */
-    if (tts_expected && media_cur && media_cur->reply) {
-        media_cur->aborted = 1;
-        if (media_cur->fd >= 0) shutdown(media_cur->fd, SHUT_RDWR);
-        media_cur = NULL;                                     /* the thread frees it; the slot is free now, not when it notices */
-        media_playing = 0; send_mp_state();
-        atomic_store(&media_busy, 0);
-    }
+    if (tts_expected && media_cur && media_cur->reply) job_let_go(media_cur);
 }
 
 /* The wake word cut the reply and its run goes on as the request (main.c core_remote_wake).  The fetch ends on the flush
@@ -2226,8 +2296,22 @@ static void run_ended(void)                                 /* lock held: Home A
  * run's: dropped, and still counted as one left (run_seen 0) */
 static void tick(void)
 {
+    /* idle with the run still open: its reply may be fetched again (TTS_END), and media would take its slot.  Not for
+     * longer than a request may think (main.c PIPELINE_TIMEOUT).  With the wake word at Home Assistant a run is always
+     * open, and the one whose reply failed was ended by the next */
+    static long long held;
+    if (!media_pending || media_busy || core_state() != IDLE || core_tts_flushing()) held = 0;
+    else if (ha_run && core_local_wake && (!held || now_ms() - held < 30000)) { if (!held) held = now_ms(); }
+    else {
+        held = 0;
+        struct media_job *job = media_pending;
+        media_pending = NULL;
+        atomic_store(&media_busy, 1);
+        media_cur = job;
+        media_launch(job);
+    }
     if (!left_until || now_ms() < left_until) return;
-    left_until = 0;
+    left_until = 0; ha_run = 0;
     if (!core_run_open()) return;
     cancelled = 1;
     run_ended();
@@ -2277,6 +2361,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         if (type != EV_TTS_START) { state_text(last_heard, sizeof last_heard, type == EV_STT_END ? said : ""); send_setting(KEY_LAST_HEARD); }
         if (type != EV_STT_END) { state_text(last_reply, sizeof last_reply, type == EV_TTS_START ? said : ""); send_setting(KEY_LAST_REPLY); }
     }
+    if (type == EV_RUN_END || type == EV_ERROR) ha_run = 0;
     switch (type) {
     case EV_WAKE_END:   core_remote_wake(); break;          /* the wake word was heard in Home Assistant (-w remote) */
     case EV_STT_START:  core_set_state(LISTENING); break;
@@ -2386,8 +2471,16 @@ static void media_stop_early(void)
     media_cur = NULL;
     if (job->announce) { PB(b, 8); pb_uint(&b, 1, 0); send_va(VA_ANNOUNCE_FINISHED, &b); announcing = 0; announce_done(); }
     media_playing = 0; send_mp_state();
-    core_pipeline_finish();
+    job_finish(job);
     atomic_store(&media_busy, 0);
+}
+
+/* Lock held, a "stop" was said (core.h media_drop): media that waits, or is still fetched, is not played */
+static int media_drop(void)
+{
+    int had = media_pending_drop();
+    if (media_cur && media_cur->media && !media_cur->began) { job_let_go(media_cur); had = 1; }
+    return had;
 }
 
 static void on_mp_command(const unsigned char *p, const unsigned char *end)
@@ -2404,6 +2497,7 @@ static void on_mp_command(const unsigned char *p, const unsigned char *end)
         case 9: announcement = f.v != 0; break;        /* tts.speak and play_media's announce: speech, not music */
     }
     if (has_vol) core_set_volume((int)(vol * 100 + 0.5f));
+    if (has_cmd && cmd == MP_CMD_STOP) media_pending_drop();
     /* The flush drops what is queued up to the job's Q_STOP, which clears it (main.c playback_thread).  A job whose audio
      * has not begun (the fetch still waits on Home Assistant rendering the TTS) queues none when it then fails or is MP3
      * (play_mp3 does not start under a flush): the flush stayed set and dropped every reply, announcement and media
@@ -2748,7 +2842,7 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
          * still sends for it is dropped (cancelled: until the next run's RUN_START), a reply not begun too (one that plays
          * goes on, as before).  One request lost, not two.  With no run open nothing goes out and nothing is dropped:
          * an idle unsubscribe leaves the next run's events alone (they need not open with a RUN_START) */
-        if (!sub) { int open = core_run_open(); tts_expected = tts_streamed = 0; reply_run = REPLY_NONE; core_link(1, 0); if (open) cancelled = 1; }
+        if (!sub) { int open = core_run_open(); tts_expected = tts_streamed = 0; reply_run = REPLY_NONE; media_pending_drop(); core_link(1, 0); if (open) cancelled = 1; }
         va_fd = sub ? reply_fd : -1;
         va_wake_audio = sub && (flags & SUB_WAKE_WORD_AUDIO) && core_local_wake;
         if (sub) core_link(1, 1);
@@ -2914,7 +3008,7 @@ done:
     }
     memset(&clients[slot].tx, 0, sizeof clients[slot].tx); memset(&clients[slot].rx, 0, sizeof clients[slot].rx);
     for (int i = 0; i < MAX_CLIENTS; i++) n += clients[i].fd >= 0;
-    if (va_fd == fd) { va_fd = -1; va_wake_audio = 0; tts_expected = tts_streamed = 0; reply_run = REPLY_NONE; runs_left = 0; run_seen = 1; left_until = 0; core_link(n > 0, 0); }
+    if (va_fd == fd) { va_fd = -1; va_wake_audio = 0; tts_expected = tts_streamed = 0; reply_run = REPLY_NONE; runs_left = 0; run_seen = 1; left_until = 0; media_pending_drop(); core_link(n > 0, 0); }
     else if (!n) core_link(0, 0);
     pthread_mutex_unlock(&core_lock);
     out_close(q);                       /* before serve_thread closes fd: the writer must not write to a reused number */
@@ -3068,4 +3162,4 @@ const struct proto proto_esphome = { "esphome", 26053, 1, serve, start, audio, s
                                      arb_send, arb_changed, sound, whispered, arb_request, settings_changed, entities_changed, arb_scan,
                                      timers_changed, dropin_changed, dropin_result, button, wake_event, end_audio, reply_cut, plugin_event,
                                      plugin_entity, music_changed, phone_changed, keyed, peers, key_refused, start_wake,
-                                     wake_audio_wanted, tick };
+                                     wake_audio_wanted, tick, media_drop };

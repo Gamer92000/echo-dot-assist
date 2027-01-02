@@ -101,7 +101,7 @@
 #include "statefile.h"
 #include "radio.h"
 
-#define PIPELINE_TIMEOUT 30         /* seconds in LISTENING or THINKING before giving up */
+#define PIPELINE_TIMEOUT 30         /* seconds in LISTENING or THINKING before giving up (HASSMIC_PIPELINE_TIMEOUT, tests) */
 #define TTS_RATE         22050      /* assumed when audio-start carries no rate */
 
 static const char *const state_names[] = { "idle", "listening", "thinking", "speaking" };
@@ -1988,6 +1988,7 @@ static void quiet_cancel(void)
     core_pipeline_finish();
     quiet_abort = 1;
 }
+void core_run_cancel(void) { quiet_cancel(); }
 
 /* Lock held, -D: whether the last core_tts_begin's reply has its Q_STOP, and whether tts_cut put it there and not the
  * client's audio-stop */
@@ -2120,6 +2121,17 @@ static int music_stop(void)
     return paused;
 }
 
+/* Lock held.  Home Assistant's media that waits for the request to end (proto_esphome.c media_pending): a "stop" is for it
+ * as for music that plays.  An alarm replays its chime the moment the wake word cuts it (issue #510), and "<wake word>,
+ * stop" would only have put that off */
+static int media_waiting_stop(void)
+{
+    if (!connected || !proto->media_drop || !proto->media_drop()) return 0;
+    LOGT(LOG_REQUESTS, "stop: the media that waited is not played\n");
+    music_stopped_ms = mono_ms();
+    return 1;
+}
+
 /* Lock held.  Whether a "stop" has something of this Echo's to end, so that it is not one for a ring elsewhere
  * (ringstop.c, issue #161): a ring here, a reply playing, a run thinking (the wake word's round cancels it: trigger), or
  * what the last wake word cut (a reply, a ring, a run: trigger sets wake_cut_ms after the detection, heard_ms).  Not
@@ -2188,6 +2200,7 @@ static void stop_word(const unsigned *gen)
         /* not by wake_cut_ms: that would take a "stop" transcript within 10 s for one of a cut here (core_transcript) */
         if ((told = ringstop_forward(who, sizeof who))) { LOGT(LOG_REQUESTS, "stop: nothing here, %s rings: told to stop\n", who); ended = 1; }
     }
+    if (!ended && media_waiting_stop()) paused = 1;         /* (after a ring or a call, here or elsewhere, music goes on) */
     stop_cut = ended || state == SPEAKING || (state == THINKING && !own);     /* THINKING: the round's winner cancels it (trigger) */
     if (state == SPEAKING) {
         LOGT(LOG_REQUESTS, "stop: reply cut\n");
@@ -3759,8 +3772,9 @@ int core_transcript(const char *text)
         char who[96]; int told = hit && !stop_is_here(1) && ringstop_forward(who, sizeof who);
         int cut = hit && !told && mono_ms() - wake_cut_ms < 10000;
         if (told) LOGT(LOG_REQUESTS, "said stop: %s rings: told to stop\n", who);
-        if (!hit || !(cut || told || music_stop() || (music_stopped_ms && mono_ms() - music_stopped_ms < 10000))) return 0;
-        LOGT(LOG_REQUESTS, "said stop: %s, run cancelled\n", cut ? "what the wake word cut stays ended" : told ? "a ring elsewhere stopped" : "music paused");
+        int waited = hit && !told && media_waiting_stop();
+        if (!hit || !(cut || told || waited || music_stop() || (music_stopped_ms && mono_ms() - music_stopped_ms < 10000))) return 0;
+        LOGT(LOG_REQUESTS, "said stop: %s, run cancelled\n", cut ? "what the wake word cut stays ended" : told ? "a ring elsewhere stopped" : waited ? "the media that waited dropped" : "music paused");
     }
     atomic_fetch_add(&stopchk_gen, 1);                      /* the keyword's check, if one runs, has nothing left to do */
     req_ending(PLUGIN_REQEND_CANCELLED);
@@ -5105,6 +5119,8 @@ static void *capture_thread(void *arg)
     uint64_t whisper_at = 0, whisper_kw = 0;    /* whisper_from and the wake word's end, read with the lock below */
     unsigned whisper_at_gen = 0;                /* the run they belong to (whisper_gen then) */
     (void)arg;
+    const char *rt = getenv("HASSMIC_PIPELINE_TIMEOUT");
+    const int run_timeout = rt && atoi(rt) > 0 ? atoi(rt) : PIPELINE_TIMEOUT;
     long long got_ms = 0, held_said = 0;    /* when the last block came; when a hold was last said */
     while (!atomic_load(&quit)) {
         /* The mixer drops what its queue for micAsr cannot hold and says nothing (issue #261: 80-192 ms after a wake
@@ -5272,9 +5288,13 @@ static void *capture_thread(void *arg)
         }
 
         pthread_mutex_lock(&core_lock);
-        if ((state == LISTENING || state == THINKING) && mono_ms() - state_since > PIPELINE_TIMEOUT * 1000LL) {
+        if ((state == LISTENING || state == THINKING) && mono_ms() - state_since > run_timeout * 1000LL) {
             fprintf(stderr, "pipeline timeout\n");
             req_ending(PLUGIN_REQEND_TIMEOUT);
+            /* Listening with the microphone closed: core_pipeline_finish tells Home Assistant only where audio streams, and
+             * its run stayed open, every later wake word lost to it (issue #519).  Not thinking: Home Assistant has the
+             * request then, its run ends by itself, and an agent slower than this is still heard */
+            if (state == LISTENING && !atomic_load(&streaming) && connected && proto->cancel) { proto->cancel(); quiet_abort = 1; }
             core_pipeline_finish();
         }
         pthread_mutex_unlock(&core_lock);

@@ -83,6 +83,8 @@ struct proto {
     int (*wake_audio_wanted)(void);             /* may be NULL: the server asked for the wake word's audio (ESPHome's
                                                  * WAKE_WORD_AUDIO subscription flag) */
     void (*tick)(void);                         /* may be NULL: every 200 ms while a client is connected */
+    int (*media_drop)(void);                    /* may be NULL: a "stop" was said: media that waits for the request to end
+                                                 * or is still fetched is not played.  1: there was some */
 };
 extern const struct proto proto_wyoming, proto_esphome;
 
@@ -127,6 +129,7 @@ void core_mic_level(int dbfs);                  /* speech level the pipeline get
 int  core_wake_sound_removal(int set);           /* our sounds taken out of what the pipeline gets (earsup.h), -1 reads */
 int  core_mic_denoise(int set);                 /* noise reduction on what the pipeline gets (micdenoise.h): 0 off .. 3 high, -1 reads */
 void core_pipeline_finish(void);
+void core_run_cancel(void);                                 /* ends the run as the action button does; needs proto->cancel */
 int  core_follow_up(void);                       /* the pipeline being started answers a question: no wake word stage, even with -w remote */
 void core_restart_after(void);                  /* start another pipeline once the current one has finished */
 int  core_wake_run_ended(int failed);            /* lock held: a run ended during a reply; 1: the one that only listened for the wake word */

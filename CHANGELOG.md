@@ -2,6 +2,16 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2027-01-02 — Music sent while the Echo listens waits its turn
+
+- **Media Home Assistant sent while the Echo was listening ended the request** (issues #510, #519). An alarm that
+  replays its chime as soon as the media player goes quiet, or an automation that resumes music right after the wake
+  word, sent `play_media` into the open request: the Echo went idle, stopped listening and the request was lost. Music
+  sent just before the wake word could do the same when it began a moment later, and Home Assistant then kept listening
+  and ignored every further wake word. Now the music waits and plays when the request is over, and "Alexa, stop" drops
+  music that waits. An announcement still ends the request. A request the Echo gives up while it listens now always
+  ends in Home Assistant too. Tried on the PC only.
+
 ## 2027-01-02 — Music Assistant shows the Echo's note as its name
 
 - **The Echo's note is now its Sendspin player name** (issue #514), in the client name and the `_sendspin._tcp` mDNS

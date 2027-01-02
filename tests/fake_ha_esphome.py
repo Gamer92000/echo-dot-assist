@@ -2,7 +2,7 @@
 """Plays Home Assistant's side of the ESPHome native API against build/hassmic-host (tests/esphome_common.py): device
 info, the capabilities (API 1.15: Sendspin's client id for Music Assistant's pairing), entities and settings, the voice assistant (mic stream, wake words, replies, a second client, barge-in, "stop",
 streaming TTS), announcements over HTTP and HTTPS, do not disturb, volume, a media stop before the audio, mute.  The
-rest of the API in fake_ha_esphome_{timers,features,buttons,address}.py."""
+rest of the API in fake_ha_esphome_{timers,features,buttons,address,media}.py."""
 import asyncio, os, signal, struct, subprocess, time
 from aioesphomeapi import SwitchInfo, NumberInfo, NumberState, SwitchState, SelectInfo, SelectState, TextSensorInfo, TextSensorState, SensorInfo
 from aioesphomeapi import APIClient, MediaPlayerInfo, MediaPlayerEntityState, MediaPlayerCommand, VoiceAssistantEventType as Ev, BinarySensorInfo, BinarySensorState
@@ -662,6 +662,33 @@ async def main(e):
     check(not fetches[reply[len(http):]] and "media: reply: an address of 9000 bytes" in e.log(), "a reply's address too long: not fetched, said")
     proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
     check(True, "the next wake word starts a run after it")
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "x", "message": "end of test pipeline"})
+    await sync(cli)
+
+    # play_media while the Echo listens waits for the request to end instead of ending it (issues #510, #519): an alarm
+    # chime replayed the moment the wake word cut the last one, or a resume automation's ~40 ms after the wake word,
+    # killed the request.  The request stays open and its audio streams; the media plays once the run is over
+    before = os.path.getsize(play); started.clear(); stopped.clear(); mic.clear()
+    proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
+    await until(lambda: len(mic) > 16000)
+    cli.media_player_command(mp[0].key, media_url=http + "/a.wav"); await sync(cli)
+    await asyncio.sleep(0.6)
+    check(not stopped and os.path.getsize(play) == before and len(mic) > 16000,
+          f"play_media while listening: the request goes on, the media waits (stops {stopped}, {os.path.getsize(play) - before} bytes played, {len(mic)} bytes streamed)")
+    check("media: waits for the request to end" in e.log(), "the log says the media waits")
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_VAD_END, None)
+    cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+    await until(lambda: os.path.getsize(play) - before == 48000, 5)
+    check(os.path.getsize(play) - before == 48000, f"the request over, the media plays: {os.path.getsize(play) - before} bytes")
+    # the media player's stop while it still waits: dropped, and the request still open keeps listening
+    before = os.path.getsize(play); started.clear(); stopped.clear(); mic.clear()
+    proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
+    await until(lambda: len(mic) > 16000)
+    cli.media_player_command(mp[0].key, media_url=http + "/a.wav")
+    cli.media_player_command(mp[0].key, command=MediaPlayerCommand.STOP); await sync(cli)
+    await asyncio.sleep(0.4)
+    check(not stopped and os.path.getsize(play) == before, f"a waiting media stopped: nothing played, the request goes on (stops {stopped}, {os.path.getsize(play) - before} bytes)")
     cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "x", "message": "end of test pipeline"})
     await sync(cli)
 

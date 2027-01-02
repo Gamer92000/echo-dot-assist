@@ -57,7 +57,7 @@ aioesphomeapi, wyoming, aiosendspin, noiseprotocol, aiohttp):
                                              # and <name>.first.log; --strict: no reruns, CI's way); --shard K/N the
                                              # K-th of N packed by DURATIONS (keep it true: times.json), --unit K/N
 .venv/bin/python tests/fake_ha_esphome.py     # ESPHome native API, as Home Assistant: entities, settings, voice assistant,
-                                             # replies, announcements (HTTP, HTTPS); the rest of the API in five parts
+                                             # replies, announcements (HTTP, HTTPS); the rest of the API in six parts
                                              # (shared setup tests/esphome_common.py), each with an Echo of its own:
 .venv/bin/python tests/fake_ha_esphome_timers.py   #   timers (ringing, the next running), encryption, clock and zone, noise
                                                    #   reduction, LEDs, light sensor
@@ -69,6 +69,9 @@ aioesphomeapi, wyoming, aiosendspin, noiseprotocol, aiohttp):
 .venv/bin/python tests/fake_ha_esphome_buttons.py  #   runs cancelled while HA thinks or streams, the "Button" event entity
 .venv/bin/python tests/fake_ha_esphome_address.py  #   a link that reads nothing stalls only itself, a new address: links
                                                    #   closed, mDNS announced again
+.venv/bin/python tests/fake_ha_esphome_media.py    #   media, announcements and replies fetched as a request begins (issues
+                                                   #   #510, #519): what waits, "stop" to it, pipeline timeout
+                                                   #   (HASSMIC_PIPELINE_TIMEOUT: 4 s)
 .venv/bin/python tests/fake_ha_bt_chime.py         # a phone connects (HASSMIC_FAKE_PHONE): chime and words apart
 .venv/bin/python tests/fake_radio.py          # the Echo 4's Thread and Zigbee radio (radio.c): the real rcpbridge
                                              # (build/rcpbridge-host) before a stand-in RCP (tests/fake_rcp.py), a
