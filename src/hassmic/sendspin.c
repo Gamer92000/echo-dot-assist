@@ -11,6 +11,10 @@
  *               preference (HASSMIC_SENDSPIN_CODECS changes it); the server resamples to it
  *   roles       controller@v1: the action button pauses / resumes the group; the screen's music view (screen.h) sends
  *               play/pause/next/previous/volume, what the server's supported_commands allow
+ *   roles       source@v1 (sendspin_mic, off by default): the microphone as Music Assistant's input, 16 kHz mono
+ *               PCM in 20 ms chunks with capture timestamps on the server's clock; a paired server only, and muted or
+ *               in a call silence with the signal absent (main.c sends micAsr here, section "the microphone into
+ *               Music Assistant")
  *   roles       metadata@v1 and artwork@v1, where the model has a screen: title, artist, album, progress, and the album
  *               art as a 400 px JPEG (the server scales it), for the screen.  1.0: the channel in client/state, an image
  *               in parts after its announce, shown at its time (on_artwork); 9.1.1: the channel in client/hello, an image
@@ -631,6 +635,12 @@ struct session {
      * until meta_at; meta_lock: these and the m_ fields above (the session's thread and the time thread) */
     pthread_mutex_t meta_lock; char *meta_due; long long meta_at;
     int meta_role, art_role;                         /* metadata@v1, artwork@v1 active: their state goes with them */
+    /* source@v1 (sendspin_mic, the microphone into Music Assistant's input), under adm_lock: the role active, the
+     * server's start not yet answered, the stream open and its format.  Per session: a server's stop, a new session
+     * or the role's end take it all back */
+    int source_active, source_wanted, source_open; unsigned source_rate, source_ch;
+    int source_busy;                                 /* the sender's chunk to it in flight (sent without adm_lock) */
+    unsigned long gen;                               /* which session this is (adm_lock): the sender goes by it */
 };
 
 /* At most one admitted connection; the others are provisional until their first server/activate decides. */
@@ -788,6 +798,9 @@ static int keeps_offered(const struct session *s)
 /* 1.0: the delay is output_delay_ms / set_output_delay, and every command the server may send is listed here (9.1.1
  * takes only its set_static_delay here and the rest from the hello).  available only once the clock filter has
  * converged (spec: the server starts no stream before); 9.1.1 has no such rule. */
+#define SRC_NAME_MAX 64                 /* bytes of UTF-8: a friendly name's (aiosendspin 14 FRIENDLY_NAME_MAX_BYTES) */
+static void source_state_json(struct session *s, char *out, size_t cap);   /* the source@v1 object, below */
+
 static void send_state_vol(struct session *s, int vol)
 {
     int available = !s->spec || tf_synced(NULL), keeps = keeps_offered(s);
@@ -796,12 +809,13 @@ static void send_state_vol(struct session *s, int vol)
     char grp[sizeof mc_json + 32] = "";
     pthread_mutex_lock(&mc_lock); if (s->spec && mc_json[0]) snprintf(grp, sizeof grp, ",\"multichannel_group\":%s", mc_json); pthread_mutex_unlock(&mc_lock);
     /* 1.0: the cover's channel in every client/state (the same one again changes nothing); 9.1.1: in client/hello */
+    char src[2 * SRC_NAME_MAX + 96]; source_state_json(s, src, sizeof src);
     s->state_owed = 1 == send_json(s, "{\"type\":\"client/state\",\"payload\":{\"available\":%s,\"player\":{\"volume\":%d,\"muted\":%s,\"%s\":%d,"
-                 "\"required_lead_time_ms\":%d,\"min_buffer_ms\":%d,\"supported_commands\":[%s]%s}%s}}",
+                 "\"required_lead_time_ms\":%d,\"min_buffer_ms\":%d,\"supported_commands\":[%s]%s}%s%s}}",
               available ? "true" : "false", vol, atomic_load(&player_muted) ? "true" : "false",
               s->spec ? "output_delay_ms" : "static_delay_ms", atomic_load(&static_delay_ms), LEAD_MS, LEAD_MS,
               !s->spec ? "\"set_static_delay\"" : keeps ? "\"volume\",\"mute\",\"set_output_delay\",\"set_multichannel_group\"" : "\"volume\",\"mute\"",
-              grp, s->spec && screen_present() ? ",\"artwork\":{\"channels\":[{\"source\":\"album\",\"format\":\"jpeg\",\"width\":400,\"height\":400}]}" : "");
+              grp, s->spec && screen_present() ? ",\"artwork\":{\"channels\":[{\"source\":\"album\",\"format\":\"jpeg\",\"width\":400,\"height\":400}]}" : "", src);
     s->state_sent = 1; s->available_sent = available; s->keeps_sent = keeps;
 }
 
@@ -842,6 +856,255 @@ static void goodbye(struct session *s, const char *reason)
     send_json(s, "{\"type\":\"client/goodbye\",\"payload\":{\"reason\":\"%s\"}}", reason);
     s->closing = 1; shutdown(s->ws.fd, SHUT_RDWR);
 }
+
+/* ---------------------------------------------------------------- the microphone into Music Assistant (source@v1)
+ *
+ * The setting sendspin_mic (Home Assistant's "Microphone into Music Assistant" switch, state/sendspin.mic) offers
+ * the Echo's microphone up to Music Assistant as its input (the Sendspin source role, aiosendspin 14, Music
+ * Assistant 2.11): main.c's capture thread feeds micAsr here (16 kHz mono, post-AEC, post-beamformer; muted or in a
+ * call: silence and the signal absent), Music Assistant hands it to its players — this Echo's own included where
+ * its owner picks it there.  The server drives it: its start opens one stream (client-stream/start, then binary
+ * chunks, type 12, capture timestamps through the clock filter repeated in reverse), its stop ends it; the signal
+ * says whether the microphone delivers audio (not muted, not in a call).  Only a paired server gets the input:
+ * source audio is a microphone's sibling (spec:1406), Music Assistant withholds it from unpaired sessions, and so
+ * do we (the same as sendspin_source in PR #364); an unpaired session granted the role is never routed.  9.1.1
+ * servers know no source role: not advertised. */
+#define SRC_CHUNK_MS 20                 /* one chunk of the stream, far under the server's 150 ms bound */
+#define SRC_ACC_MS 250                  /* accumulated ahead of the sender: what a stalled write may hold */
+#define SRC_ACC_MAX (48000 * SRC_ACC_MS / 1000)           /* frames: spare room for another capture rate */
+#define SRC_SILENT_US 1500000           /* no feed for this long: the signal goes absent (a stalled capture) */
+#define SRC_SLEW_US 200                 /* a feed moves the timeline at most this far */
+#define SRC_REANCHOR_US 250000          /* past this the capture is a new one: the anchor jumps */
+
+static pthread_mutex_t src_mu = PTHREAD_MUTEX_INITIALIZER;
+MONO_COND(src_cond)
+static atomic_int src_enabled;          /* the setting (state/sendspin.mic) */
+static atomic_int src_routed;           /* the admitted paired session holds the role: the capture goes there */
+static atomic_ulong adm_gen;            /* the admitted session's gen, 0 none (set under adm_lock) */
+static unsigned long sess_gen;          /* the last gen given (adm_lock) */
+static atomic_int src_signal;           /* the signal the state reports: the feed came and was live */
+static unsigned src_fmt_rate = 16000, src_fmt_ch = 1;     /* the format in the accumulator (the sender's alone) */
+static int src_fmt_pending;                              /* a feed in another format: the sender restarts the stream */
+static int16_t src_acc[SRC_ACC_MAX * 2]; static size_t src_n;            /* samples of PCM, src_fmt_ch interleaved */
+static long long src_ts;                /* capture time of src_acc[0] (the timeline goes on by sample count) */
+static int src_live;                    /* the timeline is anchored: a feed came since the last jump */
+static long long src_last_feed;         /* the last feed, for the signal */
+static char src_name[SRC_NAME_MAX + 1]; /* the input's name, what the owner called it in Music Assistant (src_mu) */
+
+/* The capture's time on the server's clock (aiosendspin's compute_source_timestamp): the filter used the other way
+ * round, the inverse of tf_client_time.  Callers hold it to tf_synced. */
+static long long tf_server_time(long long client_us)
+{
+    pthread_mutex_lock(&tf_lock);
+    double d = tf.use_drift ? tf.drift : 0;
+    long long t = llround((double)client_us * (1 + d) - d * (double)tf.last + tf.offset);
+    pthread_mutex_unlock(&tf_lock);
+    return t;
+}
+
+/* the source@v1 object of a client/state, "" without the role (src_mu taken and let go, then keeps_offered's rec_lock:
+ * both leaves, so any caller may hold adm_lock or none) */
+static void source_state_json(struct session *s, char *out, size_t cap)
+{
+    out[0] = 0;
+    if (!s->source_active) return;
+    char nm[SRC_NAME_MAX + 1], esc[2 * SRC_NAME_MAX + 3] = "";
+    pthread_mutex_lock(&src_mu);
+    memcpy(nm, src_name, sizeof nm);
+    pthread_mutex_unlock(&src_mu);
+    if (nm[0] && json_esc(esc, sizeof esc, nm) < 0) esc[0] = 0;    /* (control characters never get in: it fits) */
+    /* signal is required while the role is active; set_name so the server may name the input, where it may
+     * (keeps_offered, as the delay) */
+    snprintf(out, cap, ",\"source\":{\"signal\":\"%s\"%s%s,\"supported_commands\":[%s]}",
+             atomic_load(&src_signal) ? "present" : "absent", esc[0] ? ",\"name\":" : "", esc,
+             keeps_offered(s) ? "\"set_name\"" : "");
+}
+
+/* the stream's format announcement.  0 sent; held back (a re-handshake) or failed: the sender tries again while audio comes */
+static int source_start(struct session *s, unsigned rate, unsigned ch)
+{
+    int rc = send_json(s, "{\"type\":\"client-stream/start\",\"payload\":{\"source\":{\"codec\":\"pcm\",\"channels\":%u,\"sample_rate\":%u,\"bit_depth\":16}}}", ch, rate);
+    if (rc == 0) LOGT(LOG_MUSIC, "sendspin: source stream open (pcm %u Hz x%u)\n", rate, ch);
+    return rc;
+}
+
+/* adm_lock held, let go while waiting: the sender's chunk to s in flight has gone out (nothing may come after an end) */
+static void source_idle(struct session *s)
+{
+    while (s->source_busy) { pthread_mutex_unlock(&adm_lock); usleep(1000); pthread_mutex_lock(&adm_lock); }
+}
+
+/* the stream's end, where one is open, or a start not yet answered declined (both the spec's client-stream/end);
+ * adm_lock held, the session's own thread */
+static void source_close(struct session *s)
+{
+    if (!s->source_open && !s->source_wanted) return;
+    source_idle(s);
+    s->source_open = 0; s->source_wanted = 0;
+    if (send_json(s, "{\"type\":\"client-stream/end\",\"payload\":{}}") == 0) LOGT(LOG_MUSIC, "sendspin: source stream closed\n");
+}
+
+/* one chunk: [12][int64 server time][s16le PCM].  Quiet (a re-handshake) drops it, like every send held then; the
+ * sender's alone, no lock held but the session's send_lock */
+static int source_chunk(struct session *s, long long capture_us, const int16_t *pcm, size_t bytes)
+{
+    static uint8_t msg[9 + SRC_ACC_MAX * 4], out[9 + SRC_ACC_MAX * 4 + NOISE_TAG];
+    msg[0] = 12;                                        /* BinaryMessageType.SOURCE_AUDIO_CHUNK */
+    long long ts = tf_server_time(capture_us);
+    for (int i = 0; i < 8; i++) msg[1 + i] = (uint8_t)(ts >> 8 * (7 - i));
+    memcpy(msg + 9, pcm, bytes);
+    pthread_mutex_lock(&s->send_lock);
+    if (s->quiet) { pthread_mutex_unlock(&s->send_lock); return 1; }
+    size_t cl = noise_encrypt(&s->tx, msg, bytes + 9, out);
+    int rc = ws_send(&s->ws, WS_BINARY, out, cl);
+    pthread_mutex_unlock(&s->send_lock);
+    return rc;
+}
+
+/* the input's name (server/command set_name, "" removes it): one line, the person's words, at most SRC_NAME_MAX bytes
+ * cut where a character begins (escaped when it goes out, source_state_json) */
+static void source_set_name(const char *sec)
+{
+    char nm[256] = "", out[SRC_NAME_MAX + 1]; size_t o = 0, keep = 0;
+    js_ustr(sec, "name", nm, sizeof nm - 1);
+    for (const unsigned char *p = (const unsigned char *)nm; *p && o < SRC_NAME_MAX; p++) {
+        if (*p < ' ' || *p == 0x7f) continue;
+        if ((*p & 0xc0) != 0x80) keep = o;                     /* a character starts here: whole up to it */
+        out[o++] = (char)*p;
+        if (!p[1] || ((p[1] & 0xc0) != 0x80)) keep = o;        /* and this one ends here */
+    }
+    out[keep] = 0; o = keep;
+    pthread_mutex_lock(&src_mu);
+    memcpy(src_name, out, o + 1);
+    pthread_mutex_unlock(&src_mu);
+}
+
+/* The capture thread's: micAsr, 16 kHz mono, at real time.  present 0: the microphone is muted or in a call; callers
+ * pass zeros then, so the line stays open and the timestamps go on.  The accumulator takes it and the sender drains,
+ * so this never waits.  The timestamps sit on a sample-count line, steered toward the wall a bounded slice at a time
+ * (SRC_SLEW_US per feed): raw arrival times carry the capture blocks' jitter, which the server treats as a gap.
+ * The line jumps only where the truth does: at a start, a renegotiation and a stall's resumption. */
+void sendspin_mic_feed(const int16_t *pcm, unsigned frames, int present)
+{
+    if (!atomic_load(&src_enabled)) return;
+    if (!frames) return;
+    pthread_mutex_lock(&src_mu);
+    if (src_n && (src_fmt_rate != 16000 || src_fmt_ch != 1)) {          /* a format changed: the sender restarts it */
+        src_fmt_pending = 1;
+        pthread_mutex_unlock(&src_mu);
+        return;
+    }
+    if (!src_n) { src_fmt_rate = 16000; src_fmt_ch = 1; }
+    size_t add = (size_t)frames;
+    if (src_n + add > sizeof src_acc / sizeof src_acc[0]) {
+        static long long last;                                          /* the sender is behind: newest wins */
+        pthread_mutex_unlock(&src_mu);
+        if (raw_us() - last > 60000000) { last = raw_us(); fprintf(stderr, "sendspin: source backlog full, audio dropped\n"); }
+        return;
+    }
+    long long now = raw_us();
+    long long target = now - llround((double)(src_n + add) * (1000000.0 / 16000));
+    long long move = target - src_ts;
+    if (!src_live || move > SRC_REANCHOR_US || move < -SRC_REANCHOR_US) {
+        src_ts = target; src_live = 1;
+    } else {
+        if (move > SRC_SLEW_US) move = SRC_SLEW_US; else if (move < -SRC_SLEW_US) move = -SRC_SLEW_US;
+        src_ts += move;
+    }
+    if (pcm) memcpy(src_acc + src_n, pcm, add * 2);
+    else memset(src_acc + src_n, 0, add * 2);
+    src_n += add;
+    src_last_feed = now;
+    if (present) atomic_store(&src_signal, 1); else atomic_store(&src_signal, 0);
+    pthread_cond_signal(&src_cond);
+    pthread_mutex_unlock(&src_mu);
+}
+
+/* The sender: chunks to Music Assistant at the pace they came, the stream's open and close, the signal's state.
+ * The stream's state is the admitted session's (adm_lock); chunks go out without adm_lock (a stalled write may take
+ * the socket's 5 s and core_set_volume holds core_lock across adm_lock), source_busy keeping the session alive and
+ * any client-stream/end after the chunk in flight.  The setting off, it sleeps until switched; on, 20 ms at most
+ * between passes while the microphone feeds, 250 ms while none does. */
+static void *source_thread(void *arg)
+{
+    (void)arg;
+    int told_sig = -1, said = -1; unsigned long told_gen = 0; char told_nm[SRC_NAME_MAX + 1] = "";
+    long long stat_t = 0, sent = 0, drops = 0, last_sent = 0;
+    static int16_t pcm[SRC_ACC_MAX * 2];                                 /* one chunk of the sender's own */
+    for (;;) {
+        pthread_mutex_lock(&src_mu);
+        if (!atomic_load(&src_enabled)) {                                /* off: nothing kept, nothing routed */
+            atomic_store(&src_routed, 0); atomic_store(&src_signal, 0);
+            src_n = 0; src_fmt_pending = 0; src_live = 0;
+            if (said == 1) fprintf(stderr, "sendspin: the microphone stays on this Echo (switched off)\n");
+            said = -1;
+            pthread_cond_wait(&src_cond, &src_mu);                      /* sendspin_mic signals the switch */
+            pthread_mutex_unlock(&src_mu);
+            told_sig = -1;
+            continue;
+        }
+        long long wait_ns = src_n || atomic_load(&src_signal) ? 20000000LL : 250000000LL;
+        struct timespec ts = mono_in(wait_ns / 1000000);
+        pthread_cond_timedwait(&src_cond, &src_mu, &ts);
+        int sig = atomic_load(&src_signal);
+        if (sig && raw_us() - src_last_feed > SRC_SILENT_US) { atomic_store(&src_signal, 0); sig = 0; }
+        if (src_fmt_pending) { src_n = 0; src_fmt_pending = 0; }       /* a few ms of the renegotiation's tail: gone */
+        unsigned cur_rate = src_fmt_rate, cur_ch = src_fmt_ch;
+        size_t cf = cur_rate * SRC_CHUNK_MS / 1000;                      /* frames per chunk */
+        if (!cf) cf = 1;
+        size_t frames = src_n / cur_ch; if (frames > cf) frames = cf;
+        size_t bytes = frames * cur_ch * 2;
+        long long cap_us = src_ts;
+        if (bytes) {
+            memcpy(pcm, src_acc, bytes);
+            memmove(src_acc, src_acc + frames * cur_ch, (src_n - frames * cur_ch) * 2);
+            src_n -= frames * cur_ch;
+            src_ts += (long long)frames * 1000000 / cur_rate;
+        }
+        char nm[SRC_NAME_MAX + 1]; memcpy(nm, src_name, sizeof nm);
+        pthread_mutex_unlock(&src_mu);
+        if (cap_us < last_sent) cap_us = last_sent;                      /* the slew never steps a chunk's time backward */
+
+        /* a client/state when the signal or the name changed since the admitted session last heard them from here */
+        int due = sig != told_sig || strcmp(nm, told_nm) || atomic_load(&adm_gen) != told_gen, vol = 0;
+        if (due) { pthread_mutex_lock(&core_lock); vol = core_volume(); pthread_mutex_unlock(&core_lock); }
+        pthread_mutex_lock(&adm_lock);
+        struct session *s = admitted, *to = NULL;
+        int routed = s && s->admitted && s->activated && s->spec && s->source_active && s->psk_cat == PSK_LONGTERM && !s->pairing && !s->closing;
+        atomic_store(&src_routed, routed);
+        if (routed != said) {
+            said = routed;
+            fprintf(stderr, "sendspin: the microphone %s\n", routed ? "goes to Music Assistant (its input)" : "stays on this Echo (no paired Music Assistant holds the input)");
+        }
+        if (routed) {
+            if (s->source_open && (s->source_rate != cur_rate || s->source_ch != cur_ch) && source_start(s, cur_rate, cur_ch) == 0)
+                s->source_rate = cur_rate, s->source_ch = cur_ch;
+            if (bytes && !s->source_open && s->source_wanted && tf_synced(NULL) && source_start(s, cur_rate, cur_ch) == 0) {
+                s->source_open = 1; s->source_wanted = 0; s->source_rate = cur_rate; s->source_ch = cur_ch;
+            }
+            if (due && s->state_sent) {
+                send_state_vol(s, vol);
+                told_sig = sig; memcpy(told_nm, nm, sizeof told_nm); told_gen = s->gen;
+            }
+            if (bytes && s->source_open && s->source_rate == cur_rate && s->source_ch == cur_ch) { s->source_busy = 1; to = s; }
+        } else if (due) { told_sig = sig; memcpy(told_nm, nm, sizeof told_nm); told_gen = atomic_load(&adm_gen); }   /* nobody to tell */
+        pthread_mutex_unlock(&adm_lock);
+        if (to) {
+            int rc = source_chunk(to, cap_us, pcm, bytes);
+            if (rc < 0) drops++;
+            else { sent++; if (rc == 0) last_sent = cap_us + (long long)frames * 1000000 / cur_rate; }
+            pthread_mutex_lock(&adm_lock); to->source_busy = 0; pthread_mutex_unlock(&adm_lock);
+        }
+        if (raw_us() - stat_t > 60000000) {
+            stat_t = raw_us();
+            if (sent || drops) LOGT(LOG_MUSIC, "sendspin: source %lld chunks%s\n", sent, drops ? ", writes failed" : "");
+            sent = drops = 0;
+        }
+    }
+    return NULL;
+}
+
+int sendspin_mic_routed(void) { return atomic_load(&src_routed); }
 
 static void meta_tick(struct session *s);
 
@@ -904,8 +1167,8 @@ static void *time_thread(void *arg)
         send_json(s, "{\"type\":\"client/time\",\"payload\":{\"client_transmitted\":%lld}}", raw_us());
         /* first client/state: once the clock is usable, but well inside the server's 5 s initial-state timer; sent
          * unavailable (1.0) when the filter was not there yet, then again once it is */
-        if (s->player_active && !s->state_sent && ((ok && e < 5000) || raw_us() - s->activated_at > 3000000)) send_state(s);
-        else if (s->player_active && !s->available_sent && ok) send_state(s);
+        if ((s->player_active || s->source_active) && !s->state_sent && ((ok && e < 5000) || raw_us() - s->activated_at > 3000000)) send_state(s);
+        else if ((s->player_active || s->source_active) && !s->available_sent && ok) send_state(s);
         /* The next exchange when the clock will still be within 1 ms (2, 5) at its time, not as it is now: a few
          * samples 200 ms apart leave the drift unsure, and three seconds of it made the offset unsure by tens of ms.
          * A reply read late (the receive thread decoding a burst of chunks, or not scheduled) then counts as much as
@@ -976,7 +1239,7 @@ static int arbitrate(struct session *s)
             cur->admitted = 0; cur->closing = 1; shutdown(cur->ws.fd, SHUT_RDWR); gone = 1;
         } else if (cur && cur != s) { fprintf(stderr, "sendspin: another server takes over\n"); cur->admitted = 0; goodbye(cur, "another_server"); gone = 1; }
         if (cur != s) { stream_set(0); q_flush(); tf_reset(); }
-        admitted = s; s->admitted = 1;
+        admitted = s; s->admitted = 1; atomic_store(&adm_gen, s->gen);
     }
     pthread_mutex_unlock(&adm_lock);
     if (gone) screen_music_gone();                      /* the old server's track: the new one tells its own */
@@ -1143,12 +1406,12 @@ static void on_json(struct session *s, char *j, long long t_recv)
          * 9.1.1 shapes are what that library requires, and what marks a client as its dialect for 10.x.  Forced: 9.1.1
          * asks for it again after a re-handshake, before its server/activate (1.0 does not ask).  A model with a screen
          * also takes the track's metadata and its cover (screen.h). */
-        int scr = screen_present();
+        int scr = screen_present(), src_role = s->spec && atomic_load(&src_enabled);
         send_json_forced(s, NULL, "{\"type\":\"client/hello\",\"payload\":{\"name\":\"%s\",\"device_info\":{\"product_name\":\"%s\","
-                     "\"manufacturer\":\"Amazon\",\"software_version\":\"" VERSION "\"},\"supported_roles\":[\"player@v1\",\"controller@v1\"%s],"
+                     "\"manufacturer\":\"Amazon\",\"software_version\":\"" VERSION "\"},\"supported_roles\":[\"player@v1\",\"controller@v1\"%s%s],"
                      "\"player@v1_support\":{\"supported_formats\":[%s],\"buffer_capacity\":%u%s},%s"
                      "\"supported_pair_methods\":%s,\"unpaired_access\":{\"enabled\":%s}}}",
-                  core_name, board.product, scr ? ",\"metadata@v1\",\"artwork@v1\"" : "", formats_json(), BUFFER_CAPACITY,
+                  core_name, board.product, scr ? ",\"metadata@v1\",\"artwork@v1\"" : "", src_role ? ",\"source@v1\"" : "", formats_json(), BUFFER_CAPACITY,
                   s->spec ? "" : ",\"supported_commands\":[\"volume\",\"mute\"]",
                   scr && !s->spec ? "\"artwork@v1_support\":{\"channels\":[{\"source\":\"album\",\"format\":\"jpeg\",\"media_width\":400,\"media_height\":400}]}," : "",
                   s->spec ? "{\"pairing_psk\":{\"locations\":[\"device\"]}}" : "[{\"method\":\"pairing_psk\",\"locations\":[\"device\"]}]",
@@ -1178,6 +1441,7 @@ static void on_json(struct session *s, char *j, long long t_recv)
         if (js_section(j, "active_roles", sec, sizeof sec)) {                                   /* sticky when omitted */
             int on = strstr(sec, "player@v1") != NULL;
             if (on && !s->player_active) { s->activated_at = raw_us(); s->state_sent = 0; atomic_store(&server_known, 1); }
+            if (!on && !s->player_active && strstr(sec, "source@v1")) { s->activated_at = raw_us(); }
             if (!on && s->player_active) { stream_set(0); q_flush(); }
             if (!on && !pairing && first)
                 fprintf(stderr, "sendspin: connected, no role yet: %s\n", atomic_load(&unpaired_ok) ? "approve the device in Music Assistant"
@@ -1191,6 +1455,14 @@ static void on_json(struct session *s, char *j, long long t_recv)
                 if (s->art_role && !art) art_gone(s);
             }
             s->controller_active = ctl; s->meta_role = meta; s->art_role = art;
+            int src = strstr(sec, "source@v1") != NULL;
+            pthread_mutex_lock(&adm_lock);
+            if (!src && s->source_active) source_close(s);             /* its stream's end, as aiosendspin 14's own client */
+            int src_new = src && !s->source_active;
+            if (src_new) LOGT(LOG_MUSIC, "sendspin: source role active\n");
+            s->source_active = src;
+            pthread_mutex_unlock(&adm_lock);
+            if (src_new && s->state_sent) send_state(s);
         }
         /* and again after each re-handshake: 1.0 keeps the role through pairing, the new key is what changed */
         if (s->player_active && (!had_player || first)) {
@@ -1229,16 +1501,34 @@ static void on_json(struct session *s, char *j, long long t_recv)
     } else if (!s->admitted) {
         /* everything below belongs to the admitted connection */
     } else if (!strcmp(type, "server/command")) {
-        if (!s->player_active) return;
-        if (mc_command(s, j)) { send_state(s); return; }
-        if (!js_section(j, "player", sec, sizeof sec) || !js_str(sec, "command", str, sizeof str)) return;
-        if (!strcmp(str, "volume") && js_i64(sec, "volume", &a)) { pthread_mutex_lock(&core_lock); core_set_volume((int)a); pthread_mutex_unlock(&core_lock); }
-        else if (!strcmp(str, "mute") && js_i64(sec, "mute", &a)) atomic_store(&player_muted, a != 0);
-        else if (!strcmp(str, s->spec ? "set_output_delay" : "set_static_delay") && js_i64(sec, s->spec ? "output_delay_ms" : "static_delay_ms", &a) &&
-                 (s->spec || (a >= 0 && a <= 5000)) && (!s->spec || keeps_offered(s))) {   /* 1.0: clamped, not refused */
-            atomic_store(&static_delay_ms, a < 0 ? 0 : a > 5000 ? 5000 : (int)a); save_delay(); atomic_store(&snap_next, 1);
+        int told = 0;
+        /* the microphone (source@v1): a start opens one stream as soon as the capture feeds; a stop ends it and takes
+         * the opening back; set_name is what the owner called the input there ("" removes it) */
+        if (js_section(j, "source", sec, sizeof sec) && js_str(sec, "command", str, sizeof str)) {
+            pthread_mutex_lock(&adm_lock);
+            if (!strcmp(str, "start")) {
+                if (s->source_open) { source_idle(s); s->source_open = 0; }
+                s->source_wanted = 1;
+                if (s->psk_cat != PSK_LONGTERM) source_close(s);
+            } else if (!strcmp(str, "stop")) source_close(s);
+            pthread_mutex_unlock(&adm_lock);
+            if (!strcmp(str, "set_name") && keeps_offered(s)) source_set_name(sec);
+            pthread_mutex_lock(&src_mu); pthread_cond_signal(&src_cond); pthread_mutex_unlock(&src_mu);
+            told = 1;
         }
-        send_state(s);
+        if (s->player_active) {
+            if (mc_command(s, j)) { send_state(s); return; }
+            if (js_section(j, "player", sec, sizeof sec) && js_str(sec, "command", str, sizeof str)) {
+                if (!strcmp(str, "volume") && js_i64(sec, "volume", &a)) { pthread_mutex_lock(&core_lock); core_set_volume((int)a); pthread_mutex_unlock(&core_lock); }
+                else if (!strcmp(str, "mute") && js_i64(sec, "mute", &a)) atomic_store(&player_muted, a != 0);
+                else if (!strcmp(str, s->spec ? "set_output_delay" : "set_static_delay") && js_i64(sec, s->spec ? "output_delay_ms" : "static_delay_ms", &a) &&
+                         (s->spec || (a >= 0 && a <= 5000)) && (!s->spec || keeps_offered(s))) {   /* 1.0: clamped, not refused */
+                    atomic_store(&static_delay_ms, a < 0 ? 0 : a > 5000 ? 5000 : (int)a); save_delay(); atomic_store(&snap_next, 1);
+                }
+                told = 1;
+            }
+        }
+        if (told) send_state(s);
     } else if (!strcmp(type, "server/state")) {
         if (js_section(j, "controller", sec, sizeof sec)) {
             js_section(sec, "supported_commands", s->ctl_commands, sizeof s->ctl_commands);
@@ -1396,6 +1686,7 @@ static void *serve(void *arg)
             s->spec ? "spec 1.0" : "aiosendspin 9 dialect");
     pthread_create(&tt, NULL, time_thread, s);
     pthread_mutex_lock(&adm_lock);
+    s->gen = ++sess_gen;
     for (int i = 0; i < 16; i++) if (!live[i]) { live[i] = s; break; }
     pthread_mutex_unlock(&adm_lock);
 
@@ -1414,8 +1705,9 @@ static void *serve(void *arg)
     pthread_join(tt, NULL);
     pthread_mutex_lock(&adm_lock);
     int was = admitted == s;
-    if (was) { admitted = NULL; stream_set(0); q_flush(); }
+    if (was) { admitted = NULL; atomic_store(&adm_gen, 0); stream_set(0); q_flush(); }
     for (int i = 0; i < 16; i++) if (live[i] == s) live[i] = NULL;
+    source_idle(s);                                     /* the sender's chunk in flight to it, before it is freed */
     pthread_mutex_unlock(&adm_lock);
     if (was) screen_music_gone();
     ws_close(&s->ws); pthread_mutex_destroy(&s->send_lock); pthread_mutex_destroy(&s->art_lock); pthread_mutex_destroy(&s->meta_lock);
@@ -1553,6 +1845,7 @@ static void load_identity(void)
     r = load_file("sendspin.lastserver", last_playback_server, sizeof last_playback_server - 1); last_playback_server[r > 0 ? r : 0] = 0;
     if (r > 0) atomic_store(&server_known, 1);
     r = load_file("sendspin.unpaired", buf, sizeof buf - 1); atomic_store(&unpaired_ok, r > 0 && buf[0] == '1');
+    r = load_file("sendspin.mic", buf, sizeof buf - 1); atomic_store(&src_enabled, r > 0 && buf[0] == '1');
     r = load_file("sendspin.delay", buf, sizeof buf - 1); buf[r > 0 ? r : 0] = 0;
     if (r > 0 && atoi(buf) >= 0 && atoi(buf) <= 5000) atomic_store(&static_delay_ms, atoi(buf));
     mc_load();
@@ -1590,10 +1883,31 @@ int sendspin_unpaired(int set)
     if (!set) {                         /* an unpaired server playing now goes; it has to pair to come back */
         pthread_mutex_lock(&adm_lock);
         struct session *s = admitted; int gone = 0;
-        if (s && s->psk_cat != PSK_LONGTERM && !s->pairing && !s->closing) { s->admitted = 0; admitted = NULL; stream_set(0); q_flush(); goodbye(s, "pairing_required"); gone = 1; }
+        if (s && s->psk_cat != PSK_LONGTERM && !s->pairing && !s->closing) { s->admitted = 0; admitted = NULL; atomic_store(&adm_gen, 0); stream_set(0); q_flush(); goodbye(s, "pairing_required"); gone = 1; }
         pthread_mutex_unlock(&adm_lock);
         if (gone) screen_music_gone();
     }
+    return set != 0;
+}
+
+/* The microphone into Music Assistant as its input (the source role, sendspin_mic_feed): off, the Echo's mic stays
+ * its own; on, a paired Music Assistant may ask for it once connected.  The hello is read once per connection, so a
+ * change of the setting closes the live sessions and the server dials back to read the new one, as unpaired access
+ * does with its own. */
+int sendspin_mic(int set)
+{
+    if (set < 0) return atomic_load(&src_enabled);
+    int was = atomic_exchange(&src_enabled, set != 0);
+    save_file("sendspin.mic", set ? "1" : "0", 1);
+    if (was == (set != 0)) return set != 0;
+    fprintf(stderr, "sendspin: the microphone %s\n", set ? "offered into Music Assistant where a paired server takes it (the source role)" : "stays on this Echo");
+    pthread_mutex_lock(&src_mu); pthread_cond_signal(&src_cond); pthread_mutex_unlock(&src_mu);
+    pthread_mutex_lock(&adm_lock);
+    for (int i = 0; i < 16; i++) {
+        struct session *l = live[i];
+        if (l && !l->closing) { l->closing = 1; shutdown(l->ws.fd, SHUT_RDWR); }
+    }
+    pthread_mutex_unlock(&adm_lock);
     return set != 0;
 }
 
@@ -1609,5 +1923,6 @@ int sendspin_start(int p)
     music_src = music_register(&source);
     load_identity();
     pthread_create(&t, NULL, player_thread, NULL); pthread_detach(t);
+    pthread_create(&t, NULL, source_thread, NULL); pthread_detach(t);
     return pthread_create(&t, NULL, listen_thread, NULL) ? -1 : (pthread_detach(t), 0);
 }

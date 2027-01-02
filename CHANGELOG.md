@@ -2,6 +2,14 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2027-01-02 — The Echo's microphone as a Music Assistant input
+
+- **The microphone into Music Assistant** ("Microphone into Music Assistant", Music & Bluetooth page and the switch of
+  the same name in Home Assistant, off by default; issue #495): on, a paired Music Assistant server (2.11 or later,
+  with the Sendspin pairing token) can open this Echo's microphone as an input and play the room on any of its players,
+  for a baby monitor or another room. Off (the default), the microphone stays with Home Assistant. Unpaired servers
+  never get it. While the microphones are muted or a call runs, the input carries silence and reports no signal.
+
 ## 2027-01-01 — An Echo that lost the Wi-Fi tries again by itself
 
 - **An Echo Dot 5 that lost its Wi-Fi stayed away for almost a day, until it was unplugged.** It kept its old network

@@ -5145,6 +5145,12 @@ static void *capture_thread(void *arg)
         }
         if (n == 0) continue;
         atomic_fetch_add(&cap_bytes, n);
+        /* the microphone into Music Assistant (sendspin_mic, the source role): micAsr, exactly as the front end
+         * delivers it.  Muted or in a call: silence, and the signal reports absent so the far side hears nothing */
+        if (sendspin_mic_routed()) {
+            int live = !core_muted() && !atomic_load(&in_call);
+            sendspin_mic_feed(live ? (const int16_t *)pcm : NULL, (unsigned)(n / 2), live);
+        }
         tx_credit_ns += (long long)(n / 2) * 1000000000LL / CAP_RATE / 2;     /* tx_pump's share: half of this block */
         if (tx_credit_ns > TX_BURST_NS) tx_credit_ns = TX_BURST_NS;
 

@@ -51,7 +51,10 @@ from aiosendspin.noise import Identity, InMemoryServerPairingStore
 from aiosendspin.noise.pairing import PairingAttempt
 from aiosendspin.models.types import PairMethod, MediaCommand
 from aiosendspin.server import SendspinServer, AudioFormat, ClientAddedEvent
-from aioesphomeapi import APIClient, VoiceAssistantEventType as Ev, VoiceAssistantTimerEventType as Tm
+from aioesphomeapi import APIClient, SwitchState, VoiceAssistantEventType as Ev, VoiceAssistantTimerEventType as Tm
+if not LEGACY:                                          # the source role is 10.x's and 14's; the 9.1.1 wheel has none
+    from aiosendspin.models.types import SignalState
+    from aiosendspin.server.roles.source.events import SourceSignalChangedEvent, SourceStreamEndedEvent, SourceStreamStartedEvent
 
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 import sendspin_compat                           # set_multichannel_group before aiosendspin 14
@@ -78,6 +81,7 @@ async def approve(server, cid):
     await (server.approve_unpaired if hasattr(server, "approve_unpaired") else server.trust_unpaired)(cid)
 
 PORT, PORT2, PORT3, PORT4, PORT5, PORT6 = 16958, 16960, 16963, 16965, 16968, 16971      # the six players' Sendspin ports
+PORT_MIC, PORT_MIC_HTTP, PORT_MIC_SRV = 16995, 16996, 16997      # the microphone source part (issue #495)
 
 
 # what a part checks, kept until the end and printed part by part: the parts run at once
@@ -578,6 +582,146 @@ async def stop_music(env, state, quiet=False):
         await cli.disconnect(); proc.terminate(); await server.close()
 
 
+async def source_mic(env, state):
+    """The Echo's microphone as Music Assistant's input (sendspin_mic, the Sendspin source role, Music Assistant
+    2.11's aiosendspin 14, issue #495): the capture streams up once the server asks, the PCM comes back out of the
+    server's stream handle bit-exact, the input's name as the server set it, the server's stop ended and a later start
+    opened again, muting the microphones sends silence and reports the signal absent, and the Home Assistant switch
+    moves the whole thing (sendspin.c, main.c).  Only a paired server gets the role, so this pairs with the token
+    first; an unpaired session granted the source role anyway is never routed (no stream opened for it)."""
+    open(os.path.join(state, "sendspin.unpaired"), "w").write("1")
+    open(os.path.join(state, "sendspin.mic"), "w").write("1")          # the switch on for this start (load_identity)
+    cap = os.path.join(state, "room.raw")
+    # 3 s of seeded noise, 16 kHz mono s16le (what micAsr delivers), looped by the capture at real time
+    sent = np.random.default_rng(495).integers(-8000, 8000, 16000 * 3).astype("<i2").tobytes()
+    open(cap, "wb").write(sent)
+    proc, log = player(state, PORT_MIC, PORT_MIC_HTTP, dict(env, HASSMIC_CAP=cap))
+    loop = asyncio.get_running_loop()
+    cli = APIClient("127.0.0.1", PORT_MIC_HTTP, None)
+    ident, store = Identity.generate(), InMemoryServerPairingStore()
+    server = server_of(loop, ident, "fake-ma", store)
+    added = asyncio.Queue()
+    server.add_event_listener(lambda _s, ev: isinstance(ev, ClientAddedEvent) and added.put_nowait(ev.client_id))
+    try:
+        await server.start_server(port=PORT_MIC_SRV, discover_clients=False)
+        dial(server, f"ws://127.0.0.1:{PORT_MIC}/sendspin")
+        cid = await asyncio.wait_for(added.get(), 15)
+        await approve(server, cid)
+        await until(lambda: (c := server.get_client(cid)) is not None and c.role("player@v1") is not None)
+        client = server.get_client(cid)
+        check("source@v1" in (client.info.supported_roles or []), f"the hello lists the source role: {client.info.supported_roles}")
+        check(client.role("source@v1") is None and "goes to Music Assistant" not in log(),
+              "unpaired: no source role, and the microphone stays on this Echo")
+        if "approved_roles" in inspect.signature(server.approve_unpaired).parameters:
+            await server.approve_unpaired(cid, approved_roles={"source"})
+            await until(lambda: (c := server.get_client(cid)) is not None and c.role("source@v1") is not None, 10)
+            await asyncio.sleep(1)
+            check(server.get_client(cid).role("source@v1") is not None and "goes to Music Assistant" not in log(),
+                  "unpaired with the source role approved: still not routed there")
+
+        # the Home Assistant switch is there and on, the setting's wiring end to end
+        await cli.connect(login=True); ents, _ = await cli.list_entities_services()
+        sw = [e for e in ents if getattr(e, "object_id", "") == "microphone_to_music_assistant"]
+        check(len(sw) == 1, f"Home Assistant's switch listed: {sw}")
+        sts = []; cli.subscribe_states(sts.append); await sync(cli)
+        swstate = lambda: ([x.state for x in sts if isinstance(x, SwitchState) and x.key == sw[0].key] or [None])[-1]
+        await until(lambda: swstate() is not None, 5)
+        check(swstate() is True, f"the switch is on: {swstate()}")
+
+        # paired: the server activates source@v1 on a paired session only
+        token = subprocess.run([f"{ROOT}/build/hassmic-host", "-T"], env=env, capture_output=True, text=True).stdout.strip()
+        tok = decode_token(token)
+        await server.initiate_pairing(cid, psk_attempt(tok))
+        await until(lambda: "long" in str(server.get_client(cid).connection_security.psk_category).lower(), 15)
+        await until(lambda: server.get_client(cid).role("source@v1") is not None, 10)
+        client = server.get_client(cid)
+        role = client.role("source@v1")
+        check(role is not None, "source@v1 active on the paired session")
+        check(await until(lambda: "sendspin: the microphone goes to Music Assistant" in log()), "the microphone routed there")
+
+        started, signal_events, ended, names = asyncio.Queue(), [], asyncio.Queue(), []
+        def on_event(_c, ev):
+            if isinstance(ev, SourceStreamStartedEvent): started.put_nowait(ev)
+            elif isinstance(ev, SourceSignalChangedEvent): signal_events.append(ev.signal)
+            elif isinstance(ev, SourceStreamEndedEvent): ended.put_nowait(ev)
+            elif type(ev).__name__ == "SourceNameChangedEvent": names.append(ev.name)
+        client.add_event_listener(on_event)
+
+        async def stream_a_second(what):
+            """a start, its format, a second of the room's audio bit-exact from micAsr, timestamps monotone ~20 ms apart"""
+            role.request_start()
+            ev = await asyncio.wait_for(started.get(), 20)
+            fmt = ev.audio_format
+            check((fmt.sample_rate, fmt.channels, fmt.bit_depth) == (16000, 1, 16), f"{what}: stream start in the microphone's format: {fmt}")
+            got, stamps, t0 = bytearray(), [], time.monotonic()
+            async for chunk, ts in ev.handle:
+                got += chunk; stamps.append(ts)
+                if len(got) >= 16000 * 2 or time.monotonic() - t0 > 20: break
+            gotb = bytes(got)
+            # the capture loops the file at 50 ms blocks; at its end fread returns nothing once, and the PC backend
+            # sends that block as silence before rewinding (audio_file.c cap_read).  The stream is the capture's own
+            # bytes in order, one silent block per file loop
+            loop = sent + b"\0" * 1600
+            at = loop.find(gotb[:400])
+            ref = (loop * 4)[at:at + len(gotb)] if at >= 0 else b""
+            check(at >= 0 and gotb == ref, f"{what}: the microphone's audio arrives bit-exact ({len(got)} bytes, from {at} into the file)")
+            check(len(got) >= 16000 * 2, f"{what}: a second of audio streamed within {time.monotonic() - t0:.1f} s (real time)")
+            steps = np.diff(np.array(stamps, dtype=np.int64)) / 1000.0
+            check(len(steps) > 0 and steps.min() > 0 and 15 < steps.mean() < 25, f"{what}: timestamps rise ~20 ms a chunk, ms: {steps.mean() if len(steps) else 0:.1f}")
+
+        await stream_a_second("first start")
+        check("sendspin: source stream open (pcm 16000 Hz x1)" in log(), "the player says so")
+
+        if hasattr(role, "set_name"):
+            name = 'Kinderzimmer "Mit\u00f6ffnen" \\ T\u00fcr'
+            role.set_name(name)
+            await until(lambda: name in names, 5)
+            check(name in names, f"set_name: the name comes back in the source state: {names}")
+
+        # the server's stop ends the stream (our client-stream/end answers it), and its next start opens a new one
+        role.request_stop()
+        await asyncio.wait_for(ended.get(), 5)
+        check(True, "server stop: the source stream ended")
+        await asyncio.sleep(0.5)
+        check(started.empty(), "and nothing opens again by itself")
+        await stream_a_second("a start after the stop")
+
+        # muting the microphones (Home Assistant's mute switch): silence and the signal goes absent; unmuted: present again
+        mute = [e for e in ents if getattr(e, "object_id", "") == "mute"]
+        if mute:
+            sig0 = len(signal_events)
+            cli.switch_command(mute[0].key, True)
+            await until(lambda: any(s == SignalState.ABSENT for s in signal_events[sig0:]), 8)
+            check(any(s == SignalState.ABSENT for s in signal_events[sig0:]), f"microphones muted: the signal goes absent: {[str(s) for s in signal_events]}")
+            sig1 = len(signal_events)
+            cli.switch_command(mute[0].key, False)
+            await until(lambda: any(s == SignalState.PRESENT for s in signal_events[sig1:]), 8)
+            check(any(s == SignalState.PRESENT for s in signal_events[sig1:]), f"unmuted: the signal is present again: {[str(s) for s in signal_events]}")
+        role.request_stop()
+        await asyncio.wait_for(ended.get(), 5)
+        check(client.is_connected, "a strict server kept the connection throughout (no chunk after an end)")
+
+        # the switch moves the role (sessions closed, re-hello) and the microphone back onto the Echo
+        here = lambda: log().count("sendspin: the microphone stays on this Echo")
+        here0 = here()
+        cli.switch_command(sw[0].key, False)
+        await until(lambda: swstate() is False, 5)
+        check(swstate() is False, f"the switch went off in Home Assistant: {swstate()}")
+        await until(lambda: (c := server.get_client(cid)) is not None and c.is_connected and "source@v1" not in (c.info.supported_roles or []), 15)
+        c = server.get_client(cid)
+        check(c is not None and "source@v1" not in (c.info.supported_roles or []), f"switch off: the re-hello lists no source role ({c.info.supported_roles if c else None})")
+        check(open(os.path.join(state, "sendspin.mic")).read() == "0", "the switch is kept in the state")
+        check(await until(lambda: here() > here0), "switch off: the microphone stays on this Echo")
+        cli.switch_command(sw[0].key, True)
+        await until(lambda: swstate() is True, 5)
+        check(swstate() is True, f"the switch is on again: {swstate()}")
+        await until(lambda: (c := server.get_client(cid)) is not None and c.is_connected and "source@v1" in (c.info.supported_roles or []), 15)
+        c = server.get_client(cid)
+        check(c is not None and "source@v1" in (c.info.supported_roles or []), f"switch on: the role is advertised again ({c.info.supported_roles if c else None})")
+    finally:
+        await cli.disconnect(); proc.terminate(); await server.close()
+
+
 async def stale_link(env, state):
     # ---- the server's side of an idle link dies and nothing reaches the player (issue #382: Music Assistant's heartbeat
     # gave up, close_code=1006, no FIN came through).  The server dials again within a second, while the player still
@@ -789,7 +933,7 @@ async def main():
         return lines
     parts = [part(paired), part(server_restart), part(unpaired_off), part(unpaired_switch), part(stop_music),
              part(lambda env, state: stop_music(env, state, quiet=True)), part(stop_checked),
-             part(lambda env, state: stop_checked(env, state, "off")), part(lambda env, state: stop_checked(env, state, "low")), part(stale_link), part(same_key)] + ([part(multichannel)] if V14 else [])
+             part(lambda env, state: stop_checked(env, state, "off")), part(lambda env, state: stop_checked(env, state, "low")), part(stale_link), part(same_key)] + ([part(multichannel), part(source_mic)] if V14 else [])
     for lines in await asyncio.gather(*parts):
         print("\n".join(lines))
     print("FAILED" if check.failed else "all good")
