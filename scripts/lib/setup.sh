@@ -350,9 +350,26 @@ udev_rules() {
 # its setup.sh): the system's; else on an x86_64 PC the static build of QEMU_URL into QEMU; else the package manager's
 # (that build is x86_64: a Raspberry Pi, 2026-10-26).  Then the PID namespace qrun.sh needs (bionic's mutexes hang
 # above pid 65535): Ubuntu 24.04 and later refuse users one (AppArmor), so it is allowed until the next boot here,
-# before the root step, rather than found missing there
+# before the root step, rather than found missing there.
+# A 32-bit ARM PC (Raspberry Pi OS or DietPi armv7l) cannot run the policy tool for the root step: its qemu-arm is
+# the same architecture as the tool, and bionic's linker there aborts loading the firmware's libc.so ("has invalid
+# offset/size of the .strtab section", then SIGABRT in qemu-arm; issue #506, 2026-11-11).  Said before the unlock,
+# which would have wiped the Echo by then; the same goes for an aarch64 PC with 16 KiB pages (Debian #1114725).
 qemu_arm() {
-    local k v
+    local k v pgsz
+    case $(uname -m) in
+    armv6*|armv7*|armv8l)
+        warn "This PC is $(uname -m) (32-bit ARM): the root step runs the Echo's 32-bit ARM bionic magiskpolicy under qemu-arm, which aborts there on the firmware's libc.so (\"has invalid offset/size of the .strtab section\", SIGABRT). The boot image cannot be built."
+        info "Use a 64-bit Linux PC instead (x86_64 or aarch64, e.g. an Ubuntu live USB stick)."
+        [ -n "$DRY" ] || { ask "Go on anyway?" n || return 1; };;
+    aarch64|arm64)
+        pgsz=$(getconf PAGESIZE 2>/dev/null || echo 4096)
+        [ "$pgsz" -le 4096 ] || {
+            warn "This PC is $(uname -m) with $pgsz-byte pages: qemu-arm cannot run the Echo's 32-bit ARM bionic policy tool on such a kernel (it aborts loading the firmware's libc.so). The boot image cannot be built."
+            info "Use a 4 KiB-page PC instead (x86_64, or an Ubuntu live USB stick)."
+            [ -n "$DRY" ] || { ask "Go on anyway?" n || return 1; }
+        };;
+    esac
     if ! command -v qemu-arm > /dev/null && [ ! -x $QEMU ]; then
         if [ "$(uname -m)" = x86_64 ]; then
             mkdir -p toolchain

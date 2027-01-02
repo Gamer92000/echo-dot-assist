@@ -8740,3 +8740,21 @@ setting that is there at 4-7 % of the looks, the new one at none.
       or a saved name.
 - [ ] Voice profiles with a released plugin: Speaker ID 0.4.0, the newest listed, has no `enroll_N`.
 - [ ] Not tried on an Echo.
+
+## The Echo Shows' setup on a 32-bit ARM PC (2027-01-02, issue #506)
+
+- [x] The report (crown, Echo Show 8 1st gen, 2026.11.11.212942-beta, from a Raspberry Pi running DietPi, `armv7l`):
+      the root step's policy patch failed: `firmware/crown/magiskpolicy32`: `/system/lib/libc.so` "has invalid
+      offset/size of the .strtab section linked from .dynamic section", `libc: Fatal signal 6 (SIGABRT)` in qemu-arm.
+      The tool is 32-bit ARM bionic (`lib/armeabi-v7a/libmagiskpolicy.so`), run under `qemu-arm` against the unpacked
+      firmware's linker. On an ARM PC its `qemu-arm` is the same architecture as the guest, and bionic's linker there
+      aborts loading `libc.so` (the Debian report of armhf guests on aarch64/16 KiB-page hosts, bug #1114725, shows the
+      same family: `failed to map segment`), well after the unlock has wiped the Echo. Worked on an x86_64 PC (the
+      reporter's Ubuntu live USB).
+- [x] `qemu_arm` (`scripts/lib/setup.sh`, the Shows' downloads step: before unlock and wipe) now tells the PC's
+      architecture and page size: `armv6*/armv7*/armv8l` warns with the error's words and asks before going on (default
+      No); `aarch64`/`arm64` with `getconf PAGESIZE` over 4096 warns the same; a dry run says so and asks nothing.
+      `tests/unit/setup_qemu_test.sh` (`make unit-setup_qemu`): armv7l No (refused, no qemu-arm run), armv7l Yes,
+      aarch64 16 KiB No, aarch64 4 KiB and x86_64 untouched, a dry run. READMEs of checkers and cronos name the limit.
+      Open: 16 KiB aarch64 is inferred from Debian #1114725, not measured here; the abort on armv7l itself is the
+      reporter's log only.
