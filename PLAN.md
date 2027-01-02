@@ -8761,18 +8761,31 @@ setting that is there at 4-7 % of the looks, the new one at none.
 
 ## Media sent while the Echo listens waits (issues #510, #519, 2027-01-02)
 
-- [x] Root cause (both reports): `media_start` called `core_pipeline_finish()` on any `play_media` or announcement that
-      arrived in LISTENING or THINKING. An alarm integration (`ha-alarm-clocks`) replays its chime the moment the media
-      player leaves PLAYING, and a resume automation calls `play_media` right after idle: the wake word cut the media,
-      the replay arrived ~40 ms later in LISTENING and killed the run (`listening -> idle`, `media: WAV`, then no
-      request audio, Home Assistant left listening). Reproduced on the PC: wake word during `play_media`, replay on the
-      state change, log shows `state: listening -> idle` and the request's mic stream stops.
+- [x] #510: `media_start` called `core_pipeline_finish()` on any `play_media` or announcement that arrived in LISTENING or
+      THINKING. An alarm integration (`ha-alarm-clocks`) replays its chime the moment the media player leaves PLAYING:
+      the wake word cut the chime, the replay arrived in LISTENING and killed the run (`listening -> idle`).
+- [x] #519 is another order: the `play_media` came before the request began, and its audio began 7 ms after (`media: WAV`,
+      `idle -> listening`, `listening -> speaking`). `core_tts_begin` closed the microphone without a word to Home
+      Assistant, whose STT_START then put the Echo back to LISTENING with no audio, until the 30 s timeout; that sends
+      no stop either, the stream being off already, so Home Assistant's run never ended.
 - [x] A `play_media` (music, not `announce`, not a reply) that arrives in LISTENING is held in `media_pending`
-      (`proto_esphome.c`): the request goes on and streams, the job starts from `tick` once the Echo is IDLE and
-      `media_busy` is free (the reply's fetch still takes the slot first), newest wins, dropped on `media_stop` or a
-      link lost. THINKING, announcements and replies end a run as before (the `busy` test in `fake_ha_esphome.py`
-      depends on it: media preempting a thinking run, the reply retried at `TTS_END`). Log: `media: waits for the
-      request to end`.
-- [x] `tests/fake_ha_esphome.py`: `play_media` during LISTENING leaves the run open, audio streaming, 0 bytes played,
-      then plays after `RUN_END`; a waiting media stopped plays nothing and the run stays open.
+      (`proto_esphome.c`), and so is one fetched before whose audio would begin there (`tts_begin`; fetched anew
+      afterwards: Home Assistant's ffmpeg proxy serves an address again until it makes the device's next one, so an
+      announcement through the proxy in between loses it). The request streams on, the job starts from `tick` once the
+      Echo is IDLE, `media_busy` is free and the run has ended at Home Assistant (`ha_run`, 30 s at most: a streamed
+      reply whose fetch failed is fetched again at `TTS_END`). Newest wins, also over an older one still fetched;
+      dropped on the media player's stop or a link lost. Log: `media: waits for the request to end`.
+- [x] Media or an announcement whose fetch fails or is stopped while the Echo listens no longer ends that request
+      (`job_finish`), and a reply of an older run still fetched when the next one starts is let go of (`start_run`): its
+      audio took the new request's microphone as in #519.
+- [x] An announcement ends the request by a cancel, so what Home Assistant still reports of that run does not change the
+      state while it plays. Media and announcements while THINKING as before.
+- [x] `pipeline timeout` while LISTENING with the microphone closed aborts Home Assistant's run (`proto->cancel`). Not
+      while THINKING: its run ends by itself, and an agent slower than 30 s is still spoken.
+- [x] "<wake word>, stop" drops media that waits or is still fetched (`proto->media_drop`, `media_waiting_stop`; the
+      keyword and a bare transcript), else the alarm's chime began again right after it. Not after a ring or a call the
+      "stop" ended, as with music. The action button cancels the request only, the media then plays.
+- [x] `tests/fake_ha_esphome_media.py`: each of these (`HASSMIC_PIPELINE_TIMEOUT` shortens the timeout).
+- [ ] `-w remote`: media or an announcement that begins while the Echo only streams for the wake word closes that stream
+      without telling Home Assistant; the next run is asked for when it ends. As before, not #519 (a local wake word).
 - [ ] On an Echo: not tried.

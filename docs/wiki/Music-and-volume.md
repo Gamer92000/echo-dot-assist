@@ -34,7 +34,8 @@ Assistant (the whole group the Echo is in), and Music Assistant starting on the 
 
 **Music sent while the Echo listens waits.** A `play_media` that arrives while the Echo is listening for a command
 plays when the request is over instead of ending it, so an automation that restarts a sound after the last one was cut
-does not swallow your request. An announcement or a reply still ends a request, as Home Assistant expects.
+does not swallow your request. "Alexa, stop" drops music that waits. An announcement or a reply still ends a request,
+as Home Assistant expects.
 
 To stop or carry on:
 

@@ -84,6 +84,7 @@ make unit                                         # C unit tests; microWakeWord 
 .venv/bin/python tests/fake_ha_esphome_features.py  # sound detection (3 s windows: HASSMIC_FAKE_SOUND_WINDOW), Wi-Fi motion
 .venv/bin/python tests/fake_ha_esphome_buttons.py   # runs cancelled while HA thinks or streams; the "Button" event entity
 .venv/bin/python tests/fake_ha_esphome_address.py   # a new address: links closed, mDNS announced again (netaddr.c)
+.venv/bin/python tests/fake_ha_esphome_media.py     # media, announcements, replies fetched as a request begins (issues #510, #519)
 .venv/bin/python tests/fake_zigbee.py             # zigbeed (src/zigbee/) on simulated RCPs (tests/zbair.py) with zigpy-deconz
 .venv/bin/python tests/fake_zigbee_choice.py      # which network zigbeed's router joins, after a failed try too
 .venv/bin/python tests/fake_zigbee_rejoin.py      # sleepy devices that rejoin without the network key, scripted frame by frame

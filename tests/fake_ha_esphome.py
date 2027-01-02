@@ -2,7 +2,7 @@
 """Plays Home Assistant's side of the ESPHome native API against build/hassmic-host (tests/esphome_common.py): device
 info, the capabilities (API 1.15: Sendspin's client id for Music Assistant's pairing), entities and settings, the voice assistant (mic stream, wake words, replies, a second client, barge-in, "stop",
 streaming TTS), announcements over HTTP and HTTPS, do not disturb, volume, a media stop before the audio, mute.  The
-rest of the API in fake_ha_esphome_{timers,features,buttons,address}.py."""
+rest of the API in fake_ha_esphome_{timers,features,buttons,address,media}.py."""
 import asyncio, os, signal, struct, subprocess, time
 from aioesphomeapi import SwitchInfo, NumberInfo, NumberState, SwitchState, SelectInfo, SelectState, TextSensorInfo, TextSensorState, SensorInfo
 from aioesphomeapi import APIClient, MediaPlayerInfo, MediaPlayerEntityState, MediaPlayerCommand, VoiceAssistantEventType as Ev, BinarySensorInfo, BinarySensorState
