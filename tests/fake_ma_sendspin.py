@@ -17,6 +17,7 @@ server).
 The server is strict either way (allow_noncompliant_clients=False): a deviation the library would only log in Music
 Assistant (issue #64) closes the connection here."""
 import re, asyncio, json, contextvars, inspect, logging, math, os, signal, struct, subprocess, sys, tempfile, time, traceback
+import xml.etree.ElementTree as ET
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIB9 = os.path.join(ROOT, "build", "aiosendspin-9.1.1")
@@ -49,6 +50,7 @@ import numpy as np
 import aiosendspin.noise as noise
 from aiosendspin.noise import Identity, InMemoryServerPairingStore
 from aiosendspin.noise.pairing import PairingAttempt
+from aiosendspin.noise.wire import EncryptedWebSocket
 from aiosendspin.models.types import PairMethod, MediaCommand
 from aiosendspin.server import SendspinServer, AudioFormat, ClientAddedEvent
 from aioesphomeapi import APIClient, VoiceAssistantEventType as Ev, VoiceAssistantTimerEventType as Tm
@@ -361,6 +363,81 @@ async def unpaired_switch(env, state):
               "the server dials back and plays, unpaired")
     finally:
         proc.terminate(); await server.close()
+
+
+# A server/activate to the player on a port named here waits: port -> (reached, go on).  By port, since the parts run at
+# once in one process (and not by a context variable: aiosendspin 14 dials in an empty context)
+activate_gates = {}
+_send_str = EncryptedWebSocket.send_str
+async def gated_send_str(self, data):
+    g = activate_gates.get(self._ws.get_extra_info("peername", (None, None))[1])
+    if g and '"server/activate"' in data: g[0].set(); await g[1].wait()
+    await _send_str(self, data)
+EncryptedWebSocket.send_str = gated_send_str
+
+
+async def note_name(env, state):
+    # ---- the owner's note as the Sendspin player name (issue #514): the hello's name and the _sendspin._tcp TXT name
+    # follow it, and a note set or cleared while the server is connected is seen without a restart.  The fixed
+    # ESPHome identity (node, friendly name) stays.
+    open(os.path.join(state, "sendspin.unpaired"), "w").write("1")
+    port, http, web, srv = 16992, 16993, 16994, 16995
+    mdns = os.path.join(state, "mdns.service")
+    with open(mdns, "w") as f:                       # what root's main.sh writes at boot (-S)
+        subprocess.run([f"{ROOT}/build/hassmic-host", "-P", "esphome", "-S"], env=env, stdout=f, check=True)
+    proc, log = player(state, port, http, dict(env, HASSMIC_MDNS_FILE=mdns), web=web)
+    page = Browser(web)
+    fixed = page.hello["name"]
+    gate = (asyncio.Event(), asyncio.Event()); gate[1].set(); activate_gates[port] = gate
+    def txt():                                       # the Sendspin service's name, as an XML parser reads the file
+        svc = [s for s in ET.parse(mdns).getroot().iter("service") if s.findtext("type") == "_sendspin._tcp"]
+        return [t.text[5:] for t in svc[0].iter("txt-record") if t.text.startswith("name=")]
+    check(await asyncio.to_thread(page.login_with_button, proc), "note name: settings page logged in")
+    loop = asyncio.get_running_loop()
+    server = server_of(loop, Identity.generate(), "fake-ma", InMemoryServerPairingStore())
+    added = asyncio.Queue()
+    server.add_event_listener(lambda _s, ev: isinstance(ev, ClientAddedEvent) and added.put_nowait(ev.client_id))
+    try:
+        await server.start_server(port=srv, discover_clients=False)
+        dial(server, f"ws://127.0.0.1:{port}/sendspin")
+        cid = await asyncio.wait_for(added.get(), 15)
+        client = server.get_client(cid)
+        await approve(server, cid)
+        await until(lambda: client.role("player@v1") is not None)
+        check(client.info.name == fixed and f"<txt-record>name={fixed}</txt-record>" in open(mdns).read(),
+              f"no note: the fixed name in hello and mDNS ({client.info.name!r})")
+        r = await asyncio.to_thread(page.call, "POST", "/api/note", "Küche <3".encode())
+        check(r[0] == 200 and await until(lambda: server.get_client(cid) is not None and (c := server.get_client(cid)).info_or_none
+                                             and c.info.name == "Küche <3", 15),
+              f"note set: the reconnected hello carries it ({server.get_client(cid).info.name if server.get_client(cid) and server.get_client(cid).info_or_none else None!r})")
+        check(f"<txt-record>name=Küche &lt;3</txt-record>" in open(mdns).read(), "note in the mDNS TXT record, XML escaped")
+        check(page.hello["name"] == fixed and page.hello["node"].startswith("echo-dot-3") and
+              f"friendly_name={fixed}<" in open(mdns).read() and f"<name>{page.hello['node']}</name>" in open(mdns).read(),
+              "the ESPHome node name and friendly name stay fixed")
+        # a note set after a client/hello went out and before the server's activate: the name is asked again there.  (Each
+        # redial waits twice as long as the one before, 1 s first: as few of them as the checks need)
+        quotes = '"' * 80                            # the longest a note gets once escaped
+        gate[0].clear(); gate[1].clear()
+        await asyncio.to_thread(page.call, "POST", "/api/note", b"Attic")
+        held = await until(gate[0].is_set, 20)
+        r = await asyncio.to_thread(page.call, "POST", "/api/note", quotes.encode())
+        name = server.get_client(cid).info.name; gate[1].set()
+        check(r[0] == 200 and txt() == [quotes], "80 quotes: the mDNS file is whole")
+        check(held and name == "Attic" and await until(lambda: (c := server.get_client(cid)) is not None and c.info_or_none
+                                                       and c.info.name == quotes, 20),
+              f"changed between the hello ({name!r}) and the activate: the server reads the new one all the same")
+        r = await asyncio.to_thread(page.call, "POST", "/api/note", b"")
+        check(r[0] == 200 and await until(lambda: server.get_client(cid) is not None and (c := server.get_client(cid)).info_or_none
+                                             and c.info.name == fixed, 25),
+              f"note cleared: the reconnect brings the fixed name back ({server.get_client(cid).info.name if server.get_client(cid) and server.get_client(cid).info_or_none else None!r})")
+        check(f"<txt-record>name={fixed}</txt-record>" in open(mdns).read(), "and the mDNS TXT record with it")
+        # several at once: the file ends up with the note that stands
+        base = page.ctr; page.ctr += 8                # (the counters given out here: the threads would race for them)
+        await asyncio.gather(*(asyncio.to_thread(page.call, "POST", "/api/note", f"Room {i}".encode(), ctr=base + 1 + i) for i in range(8)))
+        kept = open(os.path.join(state, "note")).read().strip()
+        check(txt() == [kept] and kept.startswith("Room "), f"eight notes at once: file and mDNS agree ({kept!r}, {txt()})")
+    finally:
+        gate[1].set(); proc.terminate(); await server.close()
 
 
 CHECK_QUIET, CHECK_VOICE, CHECK_TAIL = 2.0, 6.0, 2.0      # the capture of stop_checked, looped: s
@@ -789,7 +866,7 @@ async def main():
         return lines
     parts = [part(paired), part(server_restart), part(unpaired_off), part(unpaired_switch), part(stop_music),
              part(lambda env, state: stop_music(env, state, quiet=True)), part(stop_checked),
-             part(lambda env, state: stop_checked(env, state, "off")), part(lambda env, state: stop_checked(env, state, "low")), part(stale_link), part(same_key)] + ([part(multichannel)] if V14 else [])
+             part(lambda env, state: stop_checked(env, state, "off")), part(lambda env, state: stop_checked(env, state, "low")), part(stale_link), part(same_key), part(note_name)] + ([part(multichannel)] if V14 else [])
     for lines in await asyncio.gather(*parts):
         print("\n".join(lines))
     print("FAILED" if check.failed else "all good")

@@ -59,6 +59,9 @@ network could play on the Echo or get in between.
 
 **Good to know:**
 
+- **The name Music Assistant shows** is the [Echo note](Settings-page.md#a-note) when you set one, and the fixed
+  model and MAC name otherwise. Setting, editing or clearing the note reaches a connected Music Assistant without a
+  restart (it reconnects for a moment). The Echo's name in Home Assistant and its Drop In name stay the fixed one.
 - **When Music Assistant restarts**, the Echo announces itself on the network again until Music Assistant is back:
   after 30 seconds, then less and less often, at most every 30 minutes.
 - **Another subnet or VLAN:** Music Assistant cannot see the Echo's announcements there. Add `<echo-ip>:28928` under

@@ -70,6 +70,7 @@
 #include "hash.h"
 #include "improv.h"
 #include "a2dp.h"
+#include "sendspin.h"
 #include "mww.h"
 #include "plugin.h"
 #include "plugin_net.h"
@@ -217,7 +218,6 @@ static char start_id[17];           /* new at every start: the page knows a rest
  * unsigned hello, as the name is, since the login page is where it helps most (which Echo's button to press): a
  * location, readable to anyone on the LAN who asks.  Not in exports: it is this Echo's, as the name.  Own lock: hello
  * runs on every connection thread without lk */
-#define NOTE_MAX 80                 /* bytes; the page cuts at a character's end */
 static pthread_mutex_t note_lk = PTHREAD_MUTEX_INITIALIZER;     /* note[] only: never held over the flash */
 static pthread_mutex_t note_save_lk = PTHREAD_MUTEX_INITIALIZER; /* one save at a time: file and note[] in one order */
 static char note[NOTE_MAX + 1];
@@ -1472,19 +1472,20 @@ static int signed_ok(const struct req *r, int persist)
 
 /* ---------------------------------------------------------------- API */
 
-/* The note as it is kept: one line (control characters as spaces), trimmed, at most NOTE_MAX bytes, without a
- * character left unfinished at its end, whether the limit split it or the body ended inside it (the page cuts too,
- * but anything may post) */
+/* The note as it is kept: one line (control characters as spaces), trimmed, at most NOTE_MAX bytes of whole
+ * characters.  Bytes that are no UTF-8 are left out (the page sends none, but anything may post), and U+FFFE and
+ * U+FFFF, which XML forbids: it goes into avahi's service file, where one of them costs every service in it, Home
+ * Assistant's too, and into Sendspin's JSON */
 static void note_clean(char *out, const char *s, size_t len)
 {
-    size_t i = 0, n = 0, k;
-    while (i < len && (s[i] == ' ' || (unsigned char)s[i] < 0x20)) i++;
-    for (; i < len && n < NOTE_MAX; i++) { unsigned char c = (unsigned char)s[i]; out[n++] = (char)(c < 0x20 || c == 0x7f ? ' ' : c); }
-    for (k = n; k && ((unsigned char)out[k - 1] & 0xc0) == 0x80; k--) ;       /* back to the last character's lead byte */
-    if (k && (unsigned char)out[k - 1] >= 0xc0) {
-        unsigned char lead = (unsigned char)out[k - 1];
-        size_t need = lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : 2;
-        if (n - (k - 1) < need) n = k - 1;
+    size_t n = 0, k;
+    for (size_t i = 0; i < len; i += k) {
+        unsigned char c = (unsigned char)s[i];
+        if (!(k = ps_utf8_char(s + i, len - i))) { k = 1; continue; }
+        if (k == 3 && (!memcmp(s + i, "\xEF\xBF\xBE", 3) || !memcmp(s + i, "\xEF\xBF\xBF", 3))) continue;
+        if (n + k > NOTE_MAX) break;
+        if (c <= ' ' || c == 0x7f) { if (n) out[n++] = ' '; }
+        else { memcpy(out + n, s + i, k); n += k; }
     }
     while (n && out[n - 1] == ' ') n--;
     out[n] = 0;
@@ -1507,17 +1508,30 @@ void web_bluetooth_name(char *out, size_t cap)
     } else snprintf(out, cap, "%s", core_name);
 }
 
+void web_sendspin_name(char *out, size_t cap)
+{
+    pthread_mutex_lock(&note_lk);
+    snprintf(out, cap, "%s", note[0] ? note : core_name);
+    pthread_mutex_unlock(&note_lk);
+}
+
 /* 0, or -1 when it could not be written (the note in memory stays the old one) */
 static int note_save(const char *s, size_t len)
 {
-    char p[300], t[NOTE_MAX + 2]; int e;
+    char p[300], t[NOTE_MAX + 2]; int e, changed = 0;
     note_clean(t, s, len);
     snprintf(p, sizeof p, "%s/note", state_dir());
     pthread_mutex_lock(&note_save_lk);         /* the fsync without note_lk: every hello would wait on the flash */
     if (!t[0]) e = unlink(p) && errno != ENOENT ? -1 : 0;
     else { size_t n = strlen(t); t[n] = '\n'; e = statefile_write(p, 0600, t, n + 1); t[n] = 0; }
-    if (!e) { pthread_mutex_lock(&note_lk); memcpy(note, t, strlen(t) + 1); pthread_mutex_unlock(&note_lk); a2dp_name_changed(); }
+    if (!e) {
+        pthread_mutex_lock(&note_lk); changed = strcmp(note, t) != 0; memcpy(note, t, strlen(t) + 1); pthread_mutex_unlock(&note_lk);
+    }
     pthread_mutex_unlock(&note_save_lk);
+    if (!e) {
+        a2dp_name_changed();
+        if (changed) { core_mdns_refresh(); sendspin_name_changed(); }
+    }
     return e;
 }
 

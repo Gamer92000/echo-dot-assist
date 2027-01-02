@@ -59,6 +59,7 @@
 #include "ws.h"
 #include "statefile.h"
 #include "json.h"
+#include "web.h"
 #define DR_FLAC_IMPLEMENTATION
 #define DR_FLAC_NO_STDIO
 #define DR_FLAC_NO_OGG
@@ -631,6 +632,7 @@ struct session {
      * until meta_at; meta_lock: these and the m_ fields above (the session's thread and the time thread) */
     pthread_mutex_t meta_lock; char *meta_due; long long meta_at;
     int meta_role, art_role;                         /* metadata@v1, artwork@v1 active: their state goes with them */
+    char hello_name[NOTE_MAX + 128];                 /* the name its last client/hello carried (adm_lock) */
 };
 
 /* At most one admitted connection; the others are provisional until their first server/activate decides. */
@@ -841,6 +843,17 @@ static void goodbye(struct session *s, const char *reason)
 {
     send_json(s, "{\"type\":\"client/goodbye\",\"payload\":{\"reason\":\"%s\"}}", reason);
     s->closing = 1; shutdown(s->ws.fd, SHUT_RDWR);
+}
+
+/* The server knows this player by another name than it has now (the owner's note changed since our client/hello): a
+ * goodbye, and it dials back and reads the new one.  Not before the first server/activate or while it pairs: asked
+ * again there, as each ends (on_json).  adm_lock held */
+static void name_check(struct session *s)
+{
+    char now[sizeof s->hello_name];
+    if (!s->activated || s->pairing || s->closing) return;
+    web_sendspin_name(now, sizeof now);
+    if (strcmp(now, s->hello_name)) goodbye(s, "restart");
 }
 
 static void meta_tick(struct session *s);
@@ -1144,11 +1157,15 @@ static void on_json(struct session *s, char *j, long long t_recv)
          * asks for it again after a re-handshake, before its server/activate (1.0 does not ask).  A model with a screen
          * also takes the track's metadata and its cover (screen.h). */
         int scr = screen_present();
-        send_json_forced(s, NULL, "{\"type\":\"client/hello\",\"payload\":{\"name\":\"%s\",\"device_info\":{\"product_name\":\"%s\","
+        char name[NOTE_MAX * 6 + 16], raw[NOTE_MAX + 128];
+        web_sendspin_name(raw, sizeof raw);
+        pthread_mutex_lock(&adm_lock); snprintf(s->hello_name, sizeof s->hello_name, "%s", raw); pthread_mutex_unlock(&adm_lock);
+        if (json_esc(name, sizeof name, raw) < 0) snprintf(name, sizeof name, "\"\"");
+        send_json_forced(s, NULL, "{\"type\":\"client/hello\",\"payload\":{\"name\":%s,\"device_info\":{\"product_name\":\"%s\","
                      "\"manufacturer\":\"Amazon\",\"software_version\":\"" VERSION "\"},\"supported_roles\":[\"player@v1\",\"controller@v1\"%s],"
                      "\"player@v1_support\":{\"supported_formats\":[%s],\"buffer_capacity\":%u%s},%s"
                      "\"supported_pair_methods\":%s,\"unpaired_access\":{\"enabled\":%s}}}",
-                  core_name, board.product, scr ? ",\"metadata@v1\",\"artwork@v1\"" : "", formats_json(), BUFFER_CAPACITY,
+                  name, board.product, scr ? ",\"metadata@v1\",\"artwork@v1\"" : "", formats_json(), BUFFER_CAPACITY,
                   s->spec ? "" : ",\"supported_commands\":[\"volume\",\"mute\"]",
                   scr && !s->spec ? "\"artwork@v1_support\":{\"channels\":[{\"source\":\"album\",\"format\":\"jpeg\",\"media_width\":400,\"media_height\":400}]}," : "",
                   s->spec ? "{\"pairing_psk\":{\"locations\":[\"device\"]}}" : "[{\"method\":\"pairing_psk\",\"locations\":[\"device\"]}]",
@@ -1220,10 +1237,12 @@ static void on_json(struct session *s, char *j, long long t_recv)
                 send_json(s, "{\"type\":\"pair/abort\",\"payload\":{\"reason\":\"method_not_supported\"}}");
             }
         }
+        pthread_mutex_lock(&adm_lock); name_check(s); pthread_mutex_unlock(&adm_lock);
     } else if (!strcmp(type, "server/pair-finalize")) {
         if (s->pairing) { record_put(s->new_psk, s->server_id); s->pairing = 0; fprintf(stderr, "sendspin: paired, long-term key stored\n"); }
     } else if (!strcmp(type, "pair/abort")) {
         js_str(j, "reason", str, sizeof str); log_private("sendspin: pairing aborted by the server: %s", str); s->pairing = 0;
+        pthread_mutex_lock(&adm_lock); name_check(s); pthread_mutex_unlock(&adm_lock);
     } else if (!strcmp(type, "server/unpair")) {
         if (s->psk_cat == PSK_LONGTERM) { fprintf(stderr, "sendspin: unpaired by the server\n"); record_drop(s->server_id); goodbye(s, "unpaired"); }
     } else if (!s->admitted) {
@@ -1559,10 +1578,32 @@ static void load_identity(void)
     mass_self_changed();                                /* the client id (and a set's) known now: the players asked again */
 }
 
+/* XML text escaped for avahi's service file: the note is the owner's own words */
+static void xml_esc(char *out, size_t cap, const char *s)
+{
+    size_t o = 0;
+    for (; *s && o + 6 < cap; s++) {
+        const char *r = *s == '&' ? "&amp;" : *s == '<' ? "&lt;" : *s == '>' ? "&gt;" : *s == '"' ? "&quot;" : *s == '\'' ? "&apos;" : NULL;
+        if (r) { size_t l = strlen(r); memcpy(out + o, r, l); o += l; }
+        else out[o++] = *s;
+    }
+    out[o] = 0;
+}
+
 void sendspin_mdns(int p, char *out, size_t outsz)
 {
+    char raw[NOTE_MAX + 128], esc[NOTE_MAX * 6 + 16];
+    web_sendspin_name(raw, sizeof raw);
+    xml_esc(esc, sizeof esc, raw);
     snprintf(out, outsz, "  <service><type>_sendspin._tcp</type><port>%d</port><txt-record>path=/sendspin</txt-record>"
-                         "<txt-record>name=%s</txt-record></service>\n", p, core_name);
+                         "<txt-record>name=%s</txt-record></service>\n", p, esc);
+}
+
+void sendspin_name_changed(void)
+{
+    pthread_mutex_lock(&adm_lock);
+    for (int i = 0; i < 16; i++) if (live[i]) name_check(live[i]);
+    pthread_mutex_unlock(&adm_lock);
 }
 
 void sendspin_init(void) { load_identity(); }

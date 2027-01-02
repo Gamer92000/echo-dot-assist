@@ -92,6 +92,8 @@ const char *core_node_name(void);               /* "echo-dot-2-5695c4": the ESPH
 void core_node_of(const char *name, char node[64]);  /* any Echo's node from its name ("Echo Dot 2 5695c4"); a node stays */
 void core_identify(void);                       /* rainbow ring for 10 s and a sound: which Echo is this */
 int  core_ha_peers(uint32_t *addr, int max);    /* proto->peers under the lock (radio.c); no lock held */
+int  core_mdns_refresh(void);                   /* rewrite the avahi service file (the owner's note changed the Sendspin
+                                                 * name); 0 written, -1 not; no lock held */
 int  core_mdns_check(void);                     /* the avahi service file written anew where radio.c's coordinator is missing
                                                  * from it or left in it (ESPHome); -1: it could not be; no lock held */
 void core_sound_preview(int s);                 /* sounds.h's sound once (the page's Sounds card), lock or not */
