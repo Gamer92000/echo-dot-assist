@@ -34,8 +34,9 @@ as an ESPHome device, with no YAML and no add-on.
 | ✅ | Echo Dot 4th gen (2020)      | B7W64E | [`brownie`](devices/brownie/README.md)   | open the case, solder USB to test pads; the guided setup runs `firebreak unlock --device brownie --overlay`, which roots it with this port on it, nothing to build |
 | ✅ | Echo 4th gen (2020)          | L4S3RE | [`laser`](devices/laser/README.md)       | open the case, solder USB to test pads; as the Echo Dot 5: `firebreak unlock --device laser --overlay`, nothing to build; the port runs on at least three Echo 4s — on the first put there by the route gamer-firebreak had before, and rooted again by this route with the layer on 2026-12-17, from which the port ran and reached Home Assistant; the guided setup (`scripts/setup.sh laser`) has put it on two more, the second without help, and voice, sound and the buttons work from the layer; Thread and Zigbee radio |
 
-Each model needs exactly the firmware its page names (`donut`: Fire OS 6574.1 only). A Dot 3 from 2019–2020 (C78MP8) or
-with a clock (36EBT3) is another model, and not supported. Every other Echo, and which are being worked on:
+Each model needs exactly the firmware its page names (`donut`: Fire OS 6574.1 only). A Dot 3 refresh from 2019–2020
+([C78MP8 `crumpet`](devices/crumpet/README.md)) has a separately documented, experimental stock Fire OS root on one
+unit, but no integrated satellite port here; the clock model (36EBT3) is another model and is not supported. Every other Echo, and which are being worked on:
 [all models](devices/MODELS.md); how to add one: [`devices/`](devices/README.md).
 ✅ works, tried on one Echo of that model · 🧪 untested: builds and installs on paper, never run on a device · 🚧 works, but manual install only (no guided setup, or an untried one)
 
