@@ -54,6 +54,7 @@ TESTS = [
     ("instance", [PY, "tests/fake_instance.py"]),
     ("log-detail", [PY, "tests/fake_log_detail.py"]),
     ("esphome-buttons", [PY, "tests/fake_ha_esphome_buttons.py"]),
+    ("esphome-media", [PY, "tests/fake_ha_esphome_media.py"]),
     ("esphome-timers", [PY, "tests/fake_ha_esphome_timers.py"]),
     ("end-of-request", [PY, "tests/fake_ha_end.py"]),
     ("wakealign", [PY, "tests/fake_ha_wakealign.py"]),

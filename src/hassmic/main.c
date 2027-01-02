@@ -101,7 +101,7 @@
 #include "statefile.h"
 #include "radio.h"
 
-#define PIPELINE_TIMEOUT 30         /* seconds in LISTENING or THINKING before giving up */
+static int pipeline_timeout = 30;   /* seconds in LISTENING or THINKING before giving up; HASSMIC_PIPELINE_TIMEOUT for tests */
 #define TTS_RATE         22050      /* assumed when audio-start carries no rate */
 
 static const char *const state_names[] = { "idle", "listening", "thinking", "speaking" };
@@ -5270,9 +5270,12 @@ static void *capture_thread(void *arg)
         }
 
         pthread_mutex_lock(&core_lock);
-        if ((state == LISTENING || state == THINKING) && mono_ms() - state_since > PIPELINE_TIMEOUT * 1000LL) {
+        if ((state == LISTENING || state == THINKING) && mono_ms() - state_since > pipeline_timeout * 1000LL) {
             fprintf(stderr, "pipeline timeout\n");
             req_ending(PLUGIN_REQEND_TIMEOUT);
+            /* streaming is already off (Home Assistant's VAD end came, or a media stream cut it): core_pipeline_finish
+             * would tell Home Assistant nothing, and its run would stay open for the next requests too (issue #519) */
+            if (!atomic_load(&streaming) && connected && proto->cancel) { proto->cancel(); quiet_abort = 1; }
             core_pipeline_finish();
         }
         pthread_mutex_unlock(&core_lock);
@@ -5419,6 +5422,7 @@ int main(int argc, char **argv)
                                                      * an NTP server's: sntp.c, unauthenticated) */
     sources_load();                                 /* the owner's servers and keys (Sources): before the plugins and updates */
     { const char *e = getenv("HASSMIC_PAUSE_MOVE"); pause_off = e && !strcmp(e, "0"); }    /* pausemove.h */
+    { const char *e = getenv("HASSMIC_PIPELINE_TIMEOUT"); if (e && atoi(e) > 0) pipeline_timeout = atoi(e); }    /* tests */
     signal(SIGPIPE, SIG_IGN); signal(SIGCHLD, SIG_IGN); signal(SIGUSR1, on_usr1); signal(SIGUSR2, on_usr2); signal(SIGHUP, on_hup); signal(SIGTTIN, on_ttin); signal(SIGTTOU, on_ttou); signal(SIGWINCH, on_winch); signal(SIGURG, on_urg);
     if (access("/system/bin/ledctrl", X_OK) && !getenv("HASSMIC_FAKE_LED")) use_led = 0;
     ledq_start(use_led ? "/system/bin/ledctrl" : NULL, getenv("HASSMIC_FAKE_LED"), child_ids, LEDQ_TIMEOUT_MS);

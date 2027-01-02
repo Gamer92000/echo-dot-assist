@@ -2,6 +2,15 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2027-01-02 — Music that resumes just after the wake word no longer loses the request
+
+- **A `play_media` arriving as you say the wake word no longer cuts the request off** (issue #519). An automation that
+  resumed music when the Echo went idle, 40 ms after the next wake word, made the Echo drop the request: it showed
+  listening for half a minute, Home Assistant stayed in "listening" and ignored the next wake words too. Now Home
+  Assistant's own music waits until the request (and its reply) is over before it plays.
+- **When the Echo gives up on a request after 30 seconds (`pipeline timeout`), Home Assistant is told**, so its run
+  ends too and the next wake word works.
+
 ## 2027-01-01 — An Echo that lost the Wi-Fi tries again by itself
 
 - **An Echo Dot 5 that lost its Wi-Fi stayed away for almost a day, until it was unplugged.** It kept its old network
