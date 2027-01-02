@@ -125,6 +125,13 @@ static int backlight_auto, backlight_level = 47, backlight_adjust;
  * Off by default: dashboard colours stay constant.  The requested value is saved separately from root's readback,
  * so a failed Binder call cannot look successful or change the preference when another setting is saved */
 static int adaptive_colour, loading_preset;
+/* Android's accessibility settings on the Echo Shows (board.backlight; main.sh a11y_tick reads state/config and
+ * writes SettingsProvider, keeping originals in alexa-settings for alexa-on.sh): font size (system font_scale: 0.85,
+ * 1.0, 1.15, 1.3), color correction (secure accessibility_display_daltonizer{,_enabled}), color inversion (secure
+ * accessibility_display_inversion_enabled) and high contrast text (secure high_text_contrast_enabled). */
+static int android_font_scale = 1, android_color_correction, android_color_inversion, android_high_contrast_text;
+static const char *const font_scale_values[] = { "small", "default", "large", "largest" };
+static const char *const color_correction_values[] = { "off", "grayscale", "protanomaly", "deuteranomaly", "tritanomaly" };
 
 static const char *state_dir(void) { const char *e = getenv("HASSMIC_STATE"); return e ? e : "/data/local/hassmic/state"; }
 static void path(char *out, size_t cap, const char *file) { snprintf(out, cap, "%s/%s", state_dir(), file); }
@@ -248,7 +255,7 @@ static const char *const clock_face_values[] = { "clock", "temperature" };
 
 /* ---------------------------------------------------------------- the table */
 
-enum id { WAKE_ENGINE, SPEECH_LANG, WAKE_ADAPT, WAKE_CLIPS, MIC_LEVEL, DENOISE, WAKE_SOUND, SOUND_TOUCH, SOUND_MICS_OFF, SOUND_MICS_ON, SOUND_VOLUME, SOUND_BT_ON, SOUND_BT_OFF, WAKE_SOUND_REMOVAL, MUTE, DND, TIMER_RING, TIMER_SOUND, TIMER_STOP_ANY, TIMER_STOP_OTHERS, STOP_ENDS, STOP_CHECK, ANSWER_VOICE, MULTI_PRESS, BUTTON_RESET, WAKE_IN_REQ, END_REQ, BT_ANNOUNCE, BT_LANG, LED_AUTO, LED_LEVEL, OFFLINE_RING, CLOCK_ON, CLOCK_LEVEL, CLOCK_MODE, CLOCK_TIMERS, CLOCK_AUTO, CLOCK_LEAST, CLOCK_12H, RING_ROT, BAND, MUSIC_PAGE, SCR_AUTO, SCR_LEVEL, SCR_ADJUST, SCR_COLOUR, SCREEN_TEXT, SCREEN_HOLD, SCREEN_TIMERS, SCR_SLEEP, SCR_CLOCK, DATE_LANG, SCR_MOTION_KEEP, SCR_MOTION_WAKE, ARB, ARB_RING, ARB_MODE, ARB_AUTO, ARB_WINDOW, ARB_OFFSET, SOUND, WHISPER, WAKE_EVENTS, PLUGINS, COMMUNITY, REQUEST_TEXT, RING_LIVE, WIFI_MOTION,
+enum id { WAKE_ENGINE, SPEECH_LANG, WAKE_ADAPT, WAKE_CLIPS, MIC_LEVEL, DENOISE, WAKE_SOUND, SOUND_TOUCH, SOUND_MICS_OFF, SOUND_MICS_ON, SOUND_VOLUME, SOUND_BT_ON, SOUND_BT_OFF, WAKE_SOUND_REMOVAL, MUTE, DND, TIMER_RING, TIMER_SOUND, TIMER_STOP_ANY, TIMER_STOP_OTHERS, STOP_ENDS, STOP_CHECK, ANSWER_VOICE, MULTI_PRESS, BUTTON_RESET, WAKE_IN_REQ, END_REQ, BT_ANNOUNCE, BT_LANG, LED_AUTO, LED_LEVEL, OFFLINE_RING, CLOCK_ON, CLOCK_LEVEL, CLOCK_MODE, CLOCK_TIMERS, CLOCK_AUTO, CLOCK_LEAST, CLOCK_12H, RING_ROT, BAND, MUSIC_PAGE, SCR_AUTO, SCR_LEVEL, SCR_ADJUST, SCR_COLOUR, ANDROID_FONT, ANDROID_COLOR_CORR, ANDROID_COLOR_INV, ANDROID_HIGH_CONTRAST, SCREEN_TEXT, SCREEN_HOLD, SCREEN_TIMERS, SCR_SLEEP, SCR_CLOCK, DATE_LANG, SCR_MOTION_KEEP, SCR_MOTION_WAKE, ARB, ARB_RING, ARB_MODE, ARB_AUTO, ARB_WINDOW, ARB_OFFSET, SOUND, WHISPER, WAKE_EVENTS, PLUGINS, COMMUNITY, REQUEST_TEXT, RING_LIVE, WIFI_MOTION,
           WIFI_SENS, ULTRASOUND_MOTION, ULTRASOUND_RANGE, ULTRASOUND_SENS, WIFI_SIGNAL, AMBIENT_TEMP, AUDIO_JACK, LIGHT_SENSOR, BT_PROXY, BT_AUDIO, BT_RECONNECT, BT_SPEAKER, BT_OUT_DELAY, BT_OUT_AWAKE, BT_OUT_STAY, DROPIN, DROPIN_ANSWER, BT_CALLS, UPDATES, HTTPS_VERIFY, NTP_ON, WIFI_ROAM, KIOSK_NET, KIOSK_MIC, KIOSK_CAM, KIOSK_DLNA, RADIO, THREAD_ROLE, ZIGBEE_ROLE, THREAD_NAT64, THREAD_PD, THREAD_CSL, RADIO_PROGRAM, SS_UNPAIRED, EQ_BASS, EQ_MID, EQ_TREBLE, SPK_GAIN, DUCK, DUCK_OTHERS, VOLUME, VOL_SPLIT,
           ASSIST_LINK, ASSIST_LEVEL, ASSIST_OFFSET, SOUNDS_LINK, SOUNDS_LEVEL, SOUNDS_OFFSET, TIMER_LINK, TIMER_LEVEL, TIMER_OFFSET,
           CALL_LINK, CALL_LEVEL, CALL_OFFSET,
@@ -337,6 +344,10 @@ static const struct setting table[NSET] = {
     [SCR_LEVEL]   = { "screen_brightness", "Screen brightness", "Lights", "%", S_INT, 1, 100, 1, 0 },
     [SCR_ADJUST]  = { "screen_brightness_adjust", "Adaptive brightness adjustment", "Lights", NULL, S_INT, -100, 100, 1, 0 },
     [SCR_COLOUR]  = { "screen_adaptive_colour", "Adaptive colour", "Lights", NULL, S_BOOL, 0, 1, 1, 0 },     /* adaptive_colour above */
+    [ANDROID_FONT]          = { "android_font_scale", "Android font size", "Lights", NULL, S_CHOICE, 0, 0, 1, 0 },
+    [ANDROID_COLOR_CORR]    = { "android_color_correction", "Android color correction", "Lights", NULL, S_CHOICE, 0, 0, 1, 0 },
+    [ANDROID_COLOR_INV]     = { "android_color_inversion", "Android color inversion", "Lights", NULL, S_BOOL, 0, 1, 1, 0 },
+    [ANDROID_HIGH_CONTRAST] = { "android_high_contrast_text", "Android high contrast text", "Lights", NULL, S_BOOL, 0, 1, 1, 0 },
     /* screen.c, the UI's words.c: what was said and the reply over the screen.  Off: words people say are shown only
      * where someone wants them shown */
     [SCREEN_TEXT] = { "screen_text", "Speech on screen", "Lights", NULL, S_BOOL, 0, 1, 1, 0 },
@@ -530,7 +541,9 @@ static int present(enum id i)
     case KIOSK_NET: case KIOSK_MIC: case KIOSK_CAM: case KIOSK_DLNA: return board.kiosk;
     case RADIO: case THREAD_ROLE: case ZIGBEE_ROLE: case THREAD_NAT64: case THREAD_PD: case THREAD_CSL: case RADIO_PROGRAM: return radio_present();
     case WIFI_ROAM: { const char *e = getenv("HASSMIC_WIFI_ROAMING"); return e ? *e == '1' : WIFI_ROAMING; }     /* tests */
-    case SCR_AUTO: case SCR_LEVEL: case SCR_ADJUST: return board.backlight || getenv("HASSMIC_FAKE_BACKLIGHT");   /* tests */
+    case SCR_AUTO: case SCR_LEVEL: case SCR_ADJUST:
+    case ANDROID_FONT: case ANDROID_COLOR_CORR: case ANDROID_COLOR_INV: case ANDROID_HIGH_CONTRAST:
+        return board.backlight || getenv("HASSMIC_FAKE_BACKLIGHT");   /* tests */
     case SCR_COLOUR: return colour_actual() >= 0;
     case SCREEN_TEXT: return screen_words_on(-1) >= 0;
     case SCREEN_HOLD: return screen_words_hold(-1) >= 0;
@@ -618,6 +631,8 @@ int settings_choices(const struct setting *s, const char *const **names)
     case TIMER_SOUND: *names = timer_sounds; return 4;
     case END_REQ: *names = micend_names; return MICEND_MODES;
     case ULTRASOUND_RANGE: case ULTRASOUND_SENS: *names = ultrasound_level_values; return ULTRASOUND_LEVELS;
+    case ANDROID_FONT: *names = font_scale_values; return 4;
+    case ANDROID_COLOR_CORR: *names = color_correction_values; return 5;
     default: *names = NULL; return 0;
     }
 }
@@ -740,6 +755,10 @@ int settings_get(const struct setting *s)
     case SCR_LEVEL: return backlight_level;
     case SCR_ADJUST: return backlight_adjust;
     case SCR_COLOUR: { int v = colour_actual(); return v >= 0 ? v : adaptive_colour; }
+    case ANDROID_FONT: return android_font_scale;
+    case ANDROID_COLOR_CORR: return android_color_correction;
+    case ANDROID_COLOR_INV: return android_color_inversion;
+    case ANDROID_HIGH_CONTRAST: return android_high_contrast_text;
     case SCREEN_TEXT: return screen_words_on(-1);
     case SCREEN_HOLD: return screen_words_hold(-1);
     case SCREEN_TIMERS: return screen_timers_on(-1);
@@ -865,6 +884,10 @@ static void put(enum id i, int v)
     case SCR_LEVEL: backlight_level = v; break;
     case SCR_ADJUST: backlight_adjust = v; break;
     case SCR_COLOUR: adaptive_colour = v; break;                /* main.sh as well */
+    case ANDROID_FONT: android_font_scale = v; break;
+    case ANDROID_COLOR_CORR: android_color_correction = v; break;
+    case ANDROID_COLOR_INV: android_color_inversion = v; break;
+    case ANDROID_HIGH_CONTRAST: android_high_contrast_text = v; break;
     case SCREEN_TEXT: screen_words_on(v); break;
     case SCREEN_HOLD: screen_words_hold(v); break;
     case SCREEN_TIMERS: screen_timers_on(v); break;
@@ -1165,6 +1188,10 @@ int settings_set(const char *name, const char *value, char *err, size_t errsz)
     if (ours((enum id)(s - table))) settings_save();
     if (s - table == SCR_COLOUR) {
         char p[300]; path(p, sizeof p, "adaptive-colour-request");
+        if (statefile_write(p, 0666, "", 0)) { snprintf(err, errsz, "%s: could not ask root to apply the setting", name); return -1; }
+    }
+    if (s - table >= ANDROID_FONT && s - table <= ANDROID_HIGH_CONTRAST) {
+        char p[300]; path(p, sizeof p, "accessibility-request");
         if (statefile_write(p, 0666, "", 0)) { snprintf(err, errsz, "%s: could not ask root to apply the setting", name); return -1; }
     }
     core_settings_changed();

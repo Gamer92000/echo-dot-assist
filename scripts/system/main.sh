@@ -645,6 +645,78 @@ colour_tick() {     # a round of the backlight loop: 5 tries for a value, then l
     ac_left=$((ac_left - 1))
     [ $ac_left = 0 ] && echo "adaptive colour: could not be switched $w (service ambientdisplayinfo), left until the setting changes"
 }
+# Android's accessibility settings (settings.c android_font_scale, android_color_correction, android_color_inversion,
+# android_high_contrast_text) on the Echo Shows (device.conf BACKLIGHT).  Left alone until state/config names a
+# setting; when it does, SettingsProvider's XML is checked first to skip ~2 s Java calls when already at the desired
+# value (or at Android's default when unset).  Original values go into alexa-settings once, for alexa-on.sh.  Up to 5
+# tries on a change or an explicit request (state/accessibility-request), then left until a setting changes.
+a11y_want() {   # four validated words separated by ':' (empty where state/config does not name it)
+    local fs= cc= ci= hc=
+    case "$(grep '^android_font_scale=' $(cfg) 2>/dev/null | tail -n 1)" in
+    *=small) fs=small;; *=default) fs=default;; *=large) fs=large;; *=largest) fs=largest;;
+    esac
+    case "$(grep '^android_color_correction=' $(cfg) 2>/dev/null | tail -n 1)" in
+    *=off) cc=off;; *=grayscale) cc=grayscale;; *=protanomaly) cc=protanomaly;;
+    *=deuteranomaly) cc=deuteranomaly;; *=tritanomaly) cc=tritanomaly;;
+    esac
+    case "$(grep '^android_color_inversion=' $(cfg) 2>/dev/null | tail -n 1)" in
+    *=on) ci=on;; *=off) ci=off;;
+    esac
+    case "$(grep '^android_high_contrast_text=' $(cfg) 2>/dev/null | tail -n 1)" in
+    *=on) hc=on;; *=off) hc=off;;
+    esac
+    echo "$fs:$cc:$ci:$hc"
+}
+a11y_put() {    # ns key value default_eq -> 0 ok (sets a11y_did=1 if written), 1 failed
+    local xml="/data/system/users/0/settings_$1.xml" was
+    grep -qF "name=\"$2\" value=\"$3\"" "$xml" 2>/dev/null && return 0
+    if [ -n "$4" ] && [ "$3" = "$4" ] && [ -r "$xml" ] && ! grep -qF "name=\"$2\"" "$xml" 2>/dev/null; then return 0; fi
+    was=$(settings get "$1" "$2" 2>/dev/null | tr -d '\r')
+    [ -n "$was" ] || return 1
+    if [ "$was" = "$3" ] || { [ -n "$4" ] && [ "$3" = "$4" ] && [ "$was" = null ]; }; then return 0; fi
+    grep -q "^$1 $2 " /data/local/hassmic/alexa-settings 2>/dev/null || echo "$1 $2 $was" >> /data/local/hassmic/alexa-settings
+    settings put "$1" "$2" "$3" > /dev/null 2>&1 || return 1
+    a11y_did=1
+}
+a11y_seen= a11y_left=0
+a11y_tick() {
+    local want rest fs cc ci hc v ok=1 r=/data/local/hassmic/state/accessibility-request
+    if [ -f "$r" ] && [ ! -L "$r" ]; then rm -f "$r"; a11y_left=5
+    elif [ -L "$r" ]; then rm -f "$r"
+    fi
+    want=$(a11y_want)
+    [ "$want" = "$a11y_seen" ] || { a11y_seen=$want; a11y_left=5; }
+    [ "$want" != ":::" ] || { a11y_left=0; return 0; }
+    [ $a11y_left -gt 0 ] || return 0
+    fs=${want%%:*}; rest=${want#*:}; cc=${rest%%:*}; rest=${rest#*:}; ci=${rest%%:*}; hc=${rest#*:}
+    if [ -n "$fs" ]; then
+        case "$fs" in small) v=0.85;; default) v=1.0;; large) v=1.15;; largest) v=1.3;; esac
+        a11y_did=0
+        if a11y_put system font_scale "$v" 1.0; then [ $a11y_did = 1 ] && echo "accessibility: font size $fs ($v)"; else ok=0; fi
+    fi
+    if [ -n "$cc" ]; then
+        a11y_did=0
+        if [ "$cc" = off ]; then
+            if a11y_put secure accessibility_display_daltonizer_enabled 0 0; then [ $a11y_did = 1 ] && echo "accessibility: color correction off"; else ok=0; fi
+        else
+            case "$cc" in grayscale) v=0;; protanomaly) v=11;; deuteranomaly) v=12;; tritanomaly) v=13;; esac
+            if a11y_put secure accessibility_display_daltonizer "$v" "" && a11y_put secure accessibility_display_daltonizer_enabled 1 0; then
+                [ $a11y_did = 1 ] && echo "accessibility: color correction $cc"
+            else ok=0; fi
+        fi
+    fi
+    if [ -n "$ci" ]; then
+        v=0; [ "$ci" = on ] && v=1; a11y_did=0
+        if a11y_put secure accessibility_display_inversion_enabled "$v" 0; then [ $a11y_did = 1 ] && echo "accessibility: color inversion $ci"; else ok=0; fi
+    fi
+    if [ -n "$hc" ]; then
+        v=0; [ "$hc" = on ] && v=1; a11y_did=0
+        if a11y_put secure high_text_contrast_enabled "$v" 0; then [ $a11y_did = 1 ] && echo "accessibility: high contrast text $hc"; else ok=0; fi
+    fi
+    if [ $ok = 1 ]; then a11y_left=0; return 0; fi
+    a11y_left=$((a11y_left - 1))
+    [ $a11y_left = 0 ] && echo "accessibility: could not apply settings, left until a setting changes"
+}
 backlight() {
     [ -n "$BACKLIGHT" ] && command -v settings > /dev/null || return 0
     until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 2; done
@@ -667,6 +739,7 @@ backlight() {
             fi
         fi
         [ -n "$ADAPTIVE_COLOUR" ] && colour_tick
+        a11y_tick
         if [ $fails -ge 10 ]; then sleep 30; else sleep 2; fi
     done
 }

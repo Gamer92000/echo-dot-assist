@@ -5,7 +5,7 @@ refusals, clearing), the Sendspin pairing token over the keyed link only, the ti
 Echo Show's screen brightness (HASSMIC_FAKE_BACKLIGHT: a model with one)."""
 import asyncio, base64, os, re, signal, subprocess, tempfile, time
 from datetime import datetime
-from aioesphomeapi import NumberInfo, NumberState, SwitchInfo, SwitchState, TextSensorInfo, TextSensorState, BinarySensorInfo, BinarySensorState, SensorInfo, SensorState
+from aioesphomeapi import NumberInfo, NumberState, SelectInfo, SelectState, SwitchInfo, SwitchState, TextSensorInfo, TextSensorState, BinarySensorInfo, BinarySensorState, SensorInfo, SensorState
 from aioesphomeapi import APIClient, MediaPlayerCommand, VoiceAssistantEventType as Ev, VoiceAssistantTimerEventType as Tm, ZERO_NOISE_PSK
 from aioesphomeapi.core import InvalidEncryptionKeyAPIError, RequiresEncryptionAPIError
 from aioesphomeapi.model import SendspinPairingTokenStatus
@@ -494,6 +494,41 @@ async def main(e):
     check(last3(sa.key, SwitchState) is False and conf().get("screen_brightness_auto") == "off", "switched off on the page: Home Assistant follows")
     ps = {x["name"]: x for x in page.state()["settings"]}
     check(all(k in ps for k in ("screen_brightness_auto", "screen_brightness", "screen_brightness_adjust")), "on the settings page")
+
+    # Android accessibility settings on the Echo Shows (board.backlight): font size, color correction, color inversion,
+    # high contrast text.  Saved in state/config and state/accessibility-request touched for root's main.sh a11y_tick.
+    afs, acc, aci, ahc = (cby.get(k) for k in ("android_font_scale", "android_color_correction", "android_color_inversion", "android_high_contrast_text"))
+    check(isinstance(afs, SelectInfo) and list(afs.options) == ["Small", "Default", "Large", "Largest"]
+          and isinstance(acc, SelectInfo) and list(acc.options) == ["Off", "Grayscale", "Protanomaly (red-green)", "Deuteranomaly (red-green)", "Tritanomaly (blue-yellow)"]
+          and isinstance(aci, SwitchInfo) and isinstance(ahc, SwitchInfo), "accessibility entities listed")
+    await until(lambda: last3(afs.key, SelectState) is not None and last3(acc.key, SelectState) is not None
+                and last3(aci.key, SwitchState) is not None and last3(ahc.key, SwitchState) is not None)
+    check((last3(afs.key, SelectState), last3(acc.key, SelectState), last3(aci.key, SwitchState), last3(ahc.key, SwitchState))
+          == ("Default", "Off", False, False), "accessibility defaults reported to Home Assistant")
+    req = os.path.join(state, "accessibility-request")
+    if os.path.exists(req): os.remove(req)
+    c.select_command(afs.key, "Large"); c.select_command(acc.key, "Protanomaly (red-green)")
+    c.switch_command(aci.key, True); c.switch_command(ahc.key, True)
+    await until(lambda: conf().get("android_font_scale") == "large" and conf().get("android_color_correction") == "protanomaly"
+                and conf().get("android_color_inversion") == "on" and conf().get("android_high_contrast_text") == "on")
+    check(os.path.exists(req), "accessibility-request touched for root")
+    await until(lambda: last3(afs.key, SelectState) == "Large" and last3(acc.key, SelectState) == "Protanomaly (red-green)"
+                and last3(aci.key, SwitchState) is True and last3(ahc.key, SwitchState) is True)
+    check((last3(afs.key, SelectState), last3(acc.key, SelectState), last3(aci.key, SwitchState), last3(ahc.key, SwitchState))
+          == ("Large", "Protanomaly (red-green)", True, True), "accessibility changes reflected back to Home Assistant")
+    c.select_command(afs.key, "Huge")
+    await sync(c)
+    check(conf().get("android_font_scale") == "large" and last3(afs.key, SelectState) == "Large", "unknown font size option ignored")
+    os.remove(req)
+    page.set(android_font_scale="small", android_color_correction="grayscale", android_color_inversion="off", android_high_contrast_text="off")
+    await until(lambda: last3(afs.key, SelectState) == "Small" and last3(acc.key, SelectState) == "Grayscale"
+                and last3(aci.key, SwitchState) is False and last3(ahc.key, SwitchState) is False)
+    check(os.path.exists(req) and conf().get("android_font_scale") == "small" and conf().get("android_color_correction") == "grayscale"
+          and conf().get("android_color_inversion") == "off" and conf().get("android_high_contrast_text") == "off",
+          "accessibility changes on the page: saved, request touched, Home Assistant follows")
+    ps = {x["name"]: x for x in page.state()["settings"]}
+    check(all(k in ps for k in ("android_font_scale", "android_color_correction", "android_color_inversion", "android_high_contrast_text")),
+          "accessibility settings on the settings page")
 
 TZDATA = tempfile.mktemp(suffix=".tzdata"); build_tzdata(TZDATA)          # bionic's, from Python's tzdata
 try: run(main, (PORT, HTTP_PORT, WEB, HTTPS_PORT, SELF_PORT), {"HASSMIC_FAKE_BACKLIGHT": "1", "HASSMIC_TZDATA": TZDATA, "HASSMIC_FAKE_DENOISE_US": "1800"}, log=True)

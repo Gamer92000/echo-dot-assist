@@ -189,7 +189,9 @@ enum { KEY_NOISE = 2, KEY_MIC_LEVEL, KEY_MULT, KEY_MUTE, KEY_WAKE_SOUND, KEY_SEN
        KEY_WIFI_SIGNAL, KEY_AMBIENT_TEMP, KEY_AUDIO_JACK, KEY_BT_LEAVE,
        /* the clock display (display.h): the entities of its settings, and the action that puts text on it */
        KEY_CLOCK_ON, KEY_CLOCK_LEVEL, KEY_CLOCK_MODE, KEY_CLOCK_TIMERS, KEY_CLOCK_AUTO, KEY_CLOCK_12H,
-       KEY_CLOCK_SHOW };
+       KEY_CLOCK_SHOW,
+       /* Android accessibility settings on the Echo Shows (settings.c; main.sh a11y_tick) */
+       KEY_ANDROID_FONT_SCALE, KEY_ANDROID_COLOR_CORRECTION, KEY_ANDROID_COLOR_INVERSION, KEY_ANDROID_HIGH_CONTRAST_TEXT };
 enum { MP_KEY = 1, MP_IDLE = 1, MP_PLAYING = 2, MP_PAUSED = 3, MP_CMD_PLAY = 0, MP_CMD_PAUSE = 1, MP_CMD_STOP = 2, MP_CMD_MUTE = 3, MP_CMD_UNMUTE = 4 };
 /* A music plugin is listed (plugin.h plugin_has_music, docs/plugins.md 4.7): the media player offers pause and play
  * besides, for what the plugin plays; without one the features stay what they were */
@@ -727,6 +729,20 @@ static void send_setting(int key)       /* lock held */
     case KEY_SCR_LEVEL: case KEY_SCR_ADJUST:
         pb_float(&b, 2, settings_get(settings_find(key == KEY_SCR_LEVEL ? "screen_brightness" : "screen_brightness_adjust")));
         send_state(NUMBER_STATE, &b); break;
+    case KEY_ANDROID_FONT_SCALE: {
+        static const char *const names[4] = { "Small", "Default", "Large", "Largest" };
+        int v = settings_get(settings_find("android_font_scale"));
+        pb_str(&b, 2, names[v >= 0 && v < 4 ? v : 1]); send_state(SELECT_STATE, &b);
+    } break;
+    case KEY_ANDROID_COLOR_CORRECTION: {
+        static const char *const names[5] = { "Off", "Grayscale", "Protanomaly (red-green)", "Deuteranomaly (red-green)", "Tritanomaly (blue-yellow)" };
+        int v = settings_get(settings_find("android_color_correction"));
+        pb_str(&b, 2, names[v >= 0 && v < 5 ? v : 0]); send_state(SELECT_STATE, &b);
+    } break;
+    case KEY_ANDROID_COLOR_INVERSION:
+        pb_uint(&b, 2, settings_on("android_color_inversion")); send_state(SWITCH_STATE, &b); break;
+    case KEY_ANDROID_HIGH_CONTRAST_TEXT:
+        pb_uint(&b, 2, settings_on("android_high_contrast_text")); send_state(SWITCH_STATE, &b); break;
     case KEY_BT_OUT_SEARCH: if (ble_present()) { pb_uint(&b, 2, a2dp_out_searching()); send_state(SWITCH_STATE, &b); } break;
     case KEY_BT_OUT: if (ble_present()) { pb_uint(&b, 2, a2dp_out_enabled()); send_state(SWITCH_STATE, &b); } break;
     case KEY_BT_OUT_DELAY: if (ble_present()) { pb_float(&b, 2, a2dp_out_delay(-1)); send_state(NUMBER_STATE, &b); } break;
@@ -834,6 +850,8 @@ static void send_light_states(void)     /* lock held */
     for (int i = 0; i < RING_LEDS_MAX; i++) send_setting(KEY_LIVE_LED + i);
     send_setting(KEY_LIVE_DESIGN);
     send_setting(KEY_SCR_AUTO); send_setting(KEY_SCR_LEVEL); send_setting(KEY_SCR_ADJUST);
+    send_setting(KEY_ANDROID_FONT_SCALE); send_setting(KEY_ANDROID_COLOR_CORRECTION);
+    send_setting(KEY_ANDROID_COLOR_INVERSION); send_setting(KEY_ANDROID_HIGH_CONTRAST_TEXT);
 }
 
 static void send_light_entities(void)
@@ -944,6 +962,25 @@ static void send_light_entities(void)
           pb_str(&b, 3, "Adaptive brightness adjustment"); pb_str(&b, 5, "mdi:brightness-percent"); pb_float(&b, 6, -100);
           pb_float(&b, 7, 100); pb_float(&b, 8, 1); pb_uint(&b, 10, 1); pb_uint(&b, 12, 2); send_msg(LIST_NUMBER, &b); }
     }
+    /* Android's accessibility settings on the Echo Shows (settings.c; root's main.sh a11y_tick sets SettingsProvider) */
+    if (listed(KEY_ANDROID_FONT_SCALE)) {
+        static const char *const fs[4] = { "Small", "Default", "Large", "Largest" };
+        static const char *const cc[5] = { "Off", "Grayscale", "Protanomaly (red-green)", "Deuteranomaly (red-green)", "Tritanomaly (blue-yellow)" };
+        { PB(b, 192); pb_str(&b, 1, "android_font_scale"); pb_fixed32(&b, 2, KEY_ANDROID_FONT_SCALE);
+          pb_str(&b, 3, "Android font size"); pb_str(&b, 5, "mdi:format-size");
+          for (int i = 0; i < 4; i++) pb_str(&b, 6, fs[i]);
+          pb_uint(&b, 8, 1); send_msg(LIST_SELECT, &b); }
+        { PB(b, 256); pb_str(&b, 1, "android_color_correction"); pb_fixed32(&b, 2, KEY_ANDROID_COLOR_CORRECTION);
+          pb_str(&b, 3, "Android color correction"); pb_str(&b, 5, "mdi:palette");
+          for (int i = 0; i < 5; i++) pb_str(&b, 6, cc[i]);
+          pb_uint(&b, 8, 1); send_msg(LIST_SELECT, &b); }
+        { PB(b, 160); pb_str(&b, 1, "android_color_inversion"); pb_fixed32(&b, 2, KEY_ANDROID_COLOR_INVERSION);
+          pb_str(&b, 3, "Android color inversion"); pb_str(&b, 5, "mdi:invert-colors");
+          pb_uint(&b, 8, 1); send_msg(LIST_SWITCH, &b); }
+        { PB(b, 160); pb_str(&b, 1, "android_high_contrast_text"); pb_fixed32(&b, 2, KEY_ANDROID_HIGH_CONTRAST_TEXT);
+          pb_str(&b, 3, "Android high contrast text"); pb_str(&b, 5, "mdi:contrast-box");
+          pb_uint(&b, 8, 1); send_msg(LIST_SWITCH, &b); }
+    }
     /* separate volumes (main.c): the three beside the media player's, which is the music's; no entity category, controls
      * like the media player's volume */
     static const char *const vol_ids[VOL_KINDS] = { "assistant_volume", "sounds_volume", "timer_volume", "call_volume" };
@@ -987,6 +1024,9 @@ static int listed(int key)
     case KEY_CLOCK_MODE: case KEY_CLOCK_TIMERS: case KEY_CLOCK_12H: case KEY_CLOCK_SHOW: return display_present();
     case KEY_CLOCK_AUTO: return display_present();
     case KEY_SCR_AUTO: case KEY_SCR_LEVEL: case KEY_SCR_ADJUST: return settings_find("screen_brightness_auto") != NULL;
+    case KEY_ANDROID_FONT_SCALE: case KEY_ANDROID_COLOR_CORRECTION:
+    case KEY_ANDROID_COLOR_INVERSION: case KEY_ANDROID_HIGH_CONTRAST_TEXT:
+        return settings_find("android_font_scale") != NULL;
     case KEY_LUX: return have_light && settings_on("light_sensor");
     case KEY_LIGHT: return ring_custom() || ringlive_enabled();             /* the palette's, or drawn live */
     case KEY_RING_FILL: case KEY_RING_ROTATION: case KEY_RING_LEDS: return ring_per_led() || ringlive_enabled();
@@ -1409,6 +1449,30 @@ static void on_setting(unsigned type, const unsigned char *p, const unsigned cha
         int lo = key == KEY_SCR_LEVEL ? 1 : -100, n = (int)lroundf(num); char v[8], e[80];
         snprintf(v, sizeof v, "%d", n < lo ? lo : n > 100 ? 100 : n);
         settings_set(key == KEY_SCR_LEVEL ? "screen_brightness" : "screen_brightness_adjust", v, e, sizeof e); return;
+    }
+    else if (type == SELECT_COMMAND && key == KEY_ANDROID_FONT_SCALE && listed(key)) {
+        static const char *const names[4] = { "Small", "Default", "Large", "Largest" };
+        static const char *const words[4] = { "small", "default", "large", "largest" };
+        int m = 0; while (m < 4 && strcmp(names[m], opt)) m++;
+        char e[80];
+        if (m < 4) settings_set("android_font_scale", words[m], e, sizeof e);
+        else { log_private("accessibility: Home Assistant picked an unknown font size \"%s\", ignored", opt); send_setting(key); }
+        return;
+    }
+    else if (type == SELECT_COMMAND && key == KEY_ANDROID_COLOR_CORRECTION && listed(key)) {
+        static const char *const names[5] = { "Off", "Grayscale", "Protanomaly (red-green)", "Deuteranomaly (red-green)", "Tritanomaly (blue-yellow)" };
+        static const char *const words[5] = { "off", "grayscale", "protanomaly", "deuteranomaly", "tritanomaly" };
+        int m = 0; while (m < 5 && strcmp(names[m], opt)) m++;
+        char e[80];
+        if (m < 5) settings_set("android_color_correction", words[m], e, sizeof e);
+        else { log_private("accessibility: Home Assistant picked an unknown color correction \"%s\", ignored", opt); send_setting(key); }
+        return;
+    }
+    else if (type == SWITCH_COMMAND && (key == KEY_ANDROID_COLOR_INVERSION || key == KEY_ANDROID_HIGH_CONTRAST_TEXT) && listed(key)) {
+        char e[80];
+        settings_set(key == KEY_ANDROID_COLOR_INVERSION ? "android_color_inversion" : "android_high_contrast_text",
+                     on ? "on" : "off", e, sizeof e);
+        return;
     }
     else if (type == NUMBER_COMMAND && key >= KEY_ASSIST_VOLUME && key <= KEY_CALL_VOLUME && listed(key)) {   /* saved, shown: settings.c */
         static const char *const names[] = { "assistant_volume", "sounds_volume", "timer_volume", "call_volume" };

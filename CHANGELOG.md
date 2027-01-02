@@ -2,6 +2,14 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2027-01-01 — Echo Show accessibility settings
+
+- **Android display accessibility settings on Echo Shows** (issue #266). **Screen › Accessibility** on the settings page (and four
+  matching configuration entities in Home Assistant) now controls **Android font size** (Small, Default, Large, Largest),
+  **Android color correction** (Off, Grayscale, Protanomaly, Deuteranomaly, Tritanomaly), **Android color inversion**, and
+  **Android high contrast text**. Changes apply live within a few seconds, and going back to stock Alexa restores the
+  original Android settings.
+
 ## 2026-12-31 — A page for each installed plugin
 
 - **Choose a plugin on the Plugins page to open its settings, files and actions.** You can also use the arrow

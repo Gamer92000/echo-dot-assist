@@ -17,8 +17,8 @@ def check(what, ok, extra=""):
 
 
 SETTINGS = r'''#!/bin/sh
-# settings get|put system <key> [value]: one file per key, every call logged; $T/fail-<get|put> makes that call fail
-# (a Java call under load), its count in it going down
+# settings get|put|delete <ns> <key> [value]: one file per key, every call logged; $T/fail-<get|put> makes that call
+# fail (a Java call under load), its count in it going down
 echo "$*" >> "$T/calls"
 f="$T/store/$2_$3"
 if [ -s "$T/fail-$1" ]; then
@@ -27,7 +27,10 @@ fi
 case "$1" in
 get) if [ -f "$f" ]; then cat "$f"; else echo null; fi;;
 put) printf '%s\n' "$4" > "$f"                     # and SettingsProvider's file, as Android writes it within 200 ms
-     x="$T/system/users/0/settings_system.xml"; { grep -v "name=\"$3\"" "$x"; echo "  <setting id=\"1\" name=\"$3\" value=\"$4\" package=\"root\" />"; } > "$x.new"; mv "$x.new" "$x";;
+     x="$T/system/users/0/settings_$2.xml"; [ -f "$x" ] || : > "$x"
+     { grep -v "name=\"$3\"" "$x"; echo "  <setting id=\"1\" name=\"$3\" value=\"$4\" package=\"root\" />"; } > "$x.new"; mv "$x.new" "$x";;
+delete) rm -f "$f"
+     x="$T/system/users/0/settings_$2.xml"; if [ -f "$x" ]; then grep -v "name=\"$3\"" "$x" > "$x.new"; mv "$x.new" "$x"; fi;;
 esac
 '''
 
@@ -49,7 +52,7 @@ block = text[text.index("# >>> backlight"):text.index("# <<< backlight")]
 block = next(l for l in text.splitlines() if l.startswith("cfg() {")) + "\n" + block      # state/config's reader
 
 
-def run(tmp, config, call, stock=None, xml="", fail=None, ambient="1", missing=False):
+def run(tmp, config, call, stock=None, xml="", fail=None, ambient="1", missing=False, secure_stock=None, secure_xml=""):
     """the block sourced, then `call`; returns (store, calls, alexa-settings, output).  fail: {"get"|"put": n} calls fail;
     ambient: the adaptive colour service's state at the start (svc() reads it and its calls afterwards), missing: none"""
     for d in ("bin", "store", "hassmic/state", "system/users/0", "app"):
@@ -57,14 +60,18 @@ def run(tmp, config, call, stock=None, xml="", fail=None, ambient="1", missing=F
     for k, n in (fail or {}).items():
         with open(f"{tmp}/fail-{k}", "w") as f: f.write(f"{n}\n")
     for f in ("calls", "hassmic/alexa-settings", "hassmic/adaptive-colour", "hassmic/state/adaptive-colour-request",
-              "fail-get", "fail-put", "svc-calls", "svc-missing", "svc-refuse"):
+              "hassmic/state/accessibility-request", "fail-get", "fail-put", "svc-calls", "svc-missing", "svc-refuse"):
         if f.startswith("fail") and f[5:] in (fail or {}): continue
-        if os.path.exists(os.path.join(tmp, f)): os.remove(os.path.join(tmp, f))
+        p = os.path.join(tmp, f)
+        if os.path.lexists(p): os.remove(p)
     for f in os.listdir(tmp + "/store"): os.remove(os.path.join(tmp, "store", f))
     for k, v in (stock or {}).items():
         with open(f"{tmp}/store/system_{k}", "w") as f: f.write(v + "\n")
+    for k, v in (secure_stock or {}).items():
+        with open(f"{tmp}/store/secure_{k}", "w") as f: f.write(v + "\n")
     with open(tmp + "/hassmic/state/config", "w") as f: f.write(config)
     with open(tmp + "/system/users/0/settings_system.xml", "w") as f: f.write(xml)
+    with open(tmp + "/system/users/0/settings_secure.xml", "w") as f: f.write(secure_xml)
     with open(tmp + "/ambient", "w") as f: f.write(ambient + "\n")
     if missing: open(tmp + "/svc-missing", "w").close()
     for name, body in (("settings", SETTINGS), ("service", SERVICE)):
@@ -228,6 +235,101 @@ with tempfile.TemporaryDirectory() as tmp:
     check("service disappears: stale readback removed", not os.path.exists(tmp + "/hassmic/adaptive-colour"))
     run(tmp, "screen_adaptive_colour=off\n", "getprop() { echo 1; }; n=0; sleep() { n=$((n + 1)); [ $n -lt 4 ] || exit 0; }\nBACKLIGHT=1; backlight", STOCK)
     check("no ADAPTIVE_COLOUR (every other Show): never asked", not os.path.exists(tmp + "/svc-calls"), svc(tmp))
+
+    # Android accessibility settings (a11y_tick in the backlight loop)
+    ALOOP = ("getprop() { echo 1; }; n=0; sleep() { n=$((n + 1)); [ $n = 2 ] && { $1; }; [ $n -lt 6 ] || exit 0; }\n"
+             "BACKLIGHT=1; backlight")
+    BL_XML = ('<setting id="1" name="screen_brightness_mode" value="0" />\n'
+              '<setting id="2" name="screen_brightness" value="120" />\n')
+    st, calls, saved, out = run(tmp, "", ALOOP.replace("$1", ":"), STOCK, xml=BL_XML)
+    check("accessibility absent in config: untouched, no Java calls", calls == [] and "accessibility:" not in out and not saved, (calls, saved, out))
+    defaults_cfg = ("android_font_scale=default\nandroid_color_correction=off\n"
+                    "android_color_inversion=off\nandroid_high_contrast_text=off\n")
+    st, calls, saved, out = run(tmp, defaults_cfg, ALOOP.replace("$1", ":"), STOCK, xml=BL_XML)
+    check("accessibility defaults with unset XML keys: zero Java calls, nothing in alexa-settings",
+          calls == [] and "accessibility:" not in out and not saved, (calls, saved, out))
+
+    for word, scale in (("small", "0.85"), ("default", "1.0"), ("large", "1.15"), ("largest", "1.3")):
+        st, calls, saved, out = run(tmp, f"android_font_scale={word}\n", ALOOP.replace("$1", ":"),
+                                    {**STOCK, "font_scale": "1.0"}, xml=BL_XML + '<setting id="3" name="font_scale" value="1.0" />\n')
+        want_calls = [] if word == "default" else ["get system font_scale", f"put system font_scale {scale}"]
+        check(f"font_scale={word}: {scale}", st.get("font_scale") == scale and calls == want_calls, (st, calls, out))
+
+    # Color correction: mode written before enabled=1, including grayscale=0 when unset
+    for word, mode in (("grayscale", "0"), ("protanomaly", "11"), ("deuteranomaly", "12"), ("tritanomaly", "13")):
+        st, calls, saved, out = run(tmp, f"android_color_correction={word}\n", ALOOP.replace("$1", ":"), STOCK, xml=BL_XML)
+        puts = [c for c in calls if c.startswith("put ")]
+        check(f"color_correction={word}: mode {mode} written before enabled=1",
+              st.get("accessibility_display_daltonizer") == mode and st.get("accessibility_display_daltonizer_enabled") == "1"
+              and puts == [f"put secure accessibility_display_daltonizer {mode}", "put secure accessibility_display_daltonizer_enabled 1"]
+              and f"accessibility: color correction {word}" in out, (st, puts, out))
+    st, calls, saved, out = run(
+        tmp, "android_color_correction=protanomaly\n",
+        ALOOP.replace("$1", "echo android_color_correction=off >> $T/hassmic/state/config"),
+        STOCK, xml=BL_XML)
+    check("color_correction switched back off: enabled=0",
+          st.get("accessibility_display_daltonizer_enabled") == "0" and "accessibility: color correction off" in out, (st, out))
+
+    # Color inversion and high contrast text on/off + original values saved once and restored by alexa-on.sh
+    all_on = ("android_font_scale=large\nandroid_color_correction=deuteranomaly\n"
+              "android_color_inversion=on\nandroid_high_contrast_text=on\n")
+    st, calls, saved, out = run(tmp, all_on, ALOOP.replace("$1", ":"),
+                                {**STOCK, "font_scale": "1.0"}, xml=BL_XML + '<setting id="3" name="font_scale" value="1.0" />\n')
+    check("all four accessibility settings applied and originals saved",
+          st.get("font_scale") == "1.15" and st.get("accessibility_display_daltonizer") == "12"
+          and st.get("accessibility_display_daltonizer_enabled") == "1"
+          and st.get("accessibility_display_inversion_enabled") == "1"
+          and st.get("high_text_contrast_enabled") == "1"
+          and "system font_scale 1.0\n" in saved
+          and "secure accessibility_display_daltonizer null\n" in saved
+          and "secure accessibility_display_daltonizer_enabled null\n" in saved
+          and "secure accessibility_display_inversion_enabled null\n" in saved
+          and "secure high_text_contrast_enabled null\n" in saved, (st, saved, out))
+    restore = open(ROOT + "/scripts/device/alexa-on.sh").read().split("SETTINGS=", 1)[1].split("# the rows", 1)[0]
+    restore = "SETTINGS=" + restore.replace("/data/local/hassmic", tmp + "/hassmic")
+    with open(tmp + "/restore.sh", "w") as f: f.write(restore)
+    restored = subprocess.run(["sh", tmp + "/restore.sh"], env=dict(os.environ, T=tmp, PATH=tmp + "/bin:" + os.environ["PATH"]), capture_output=True)
+    check("alexa-on.sh restores font_scale and deletes null accessibility keys",
+          restored.returncode == 0 and open(tmp + "/store/system_font_scale").read().strip() == "1.0"
+          and not os.path.exists(tmp + "/store/secure_accessibility_display_inversion_enabled")
+          and not os.path.exists(tmp + "/store/secure_high_text_contrast_enabled")
+          and not os.path.exists(tmp + "/store/secure_accessibility_display_daltonizer")
+          and not os.path.exists(tmp + "/store/secure_accessibility_display_daltonizer_enabled"), restored.stderr)
+
+    # Invalid/injected config values ignored
+    bad_cfg = ("android_font_scale=1;reboot\nandroid_color_correction=bad\n"
+               "android_color_inversion=yes\nandroid_high_contrast_text=1\n")
+    st, calls, saved, out = run(tmp, bad_cfg, ALOOP.replace("$1", ":"), STOCK, xml=BL_XML)
+    check("invalid accessibility config values ignored", calls == [] and not saved, (calls, saved, out))
+
+    # Explicit reapply after external change via state/accessibility-request (and symlink removed safely)
+    st, calls, saved, out = run(
+        tmp, "android_color_inversion=on\n",
+        ALOOP.replace("$1", "settings put secure accessibility_display_inversion_enabled 0; touch $T/hassmic/state/accessibility-request"),
+        STOCK, xml=BL_XML)
+    check("accessibility-request reapplies after external override and is consumed",
+          st.get("accessibility_display_inversion_enabled") == "1"
+          and not os.path.exists(tmp + "/hassmic/state/accessibility-request")
+          and out.count("accessibility: color inversion on") == 2, (st, out))
+    with open(tmp + "/target", "w") as f: f.write("keep\n")
+    st, calls, _, _ = run(
+        tmp, "android_color_inversion=on\n",
+        ALOOP.replace("$1", "ln -s $T/target $T/hassmic/state/accessibility-request"),
+        STOCK, xml=BL_XML)
+    check("symlink accessibility-request removed without touching target",
+          not os.path.lexists(tmp + "/hassmic/state/accessibility-request") and open(tmp + "/target").read() == "keep\n")
+
+    # Transient settings get/put failure retried, never saves empty as null; persistent failure gives up after 5 tries
+    st, calls, saved, out = run(tmp, "android_color_inversion=on\n", ALOOP.replace("$1", ":"), STOCK, xml=BL_XML, fail={"get": 1})
+    check("accessibility settings get failing once: retried and applied next round",
+          st.get("accessibility_display_inversion_enabled") == "1"
+          and "secure accessibility_display_inversion_enabled null\n" in saved
+          and "could not apply" not in out, (st, saved, out))
+    st, calls, saved, out = run(tmp, "android_color_inversion=on\n",
+                                ALOOP.replace("$1", ":").replace("-lt 6", "-lt 8"), STOCK, xml=BL_XML, fail={"put": 10})
+    check("accessibility settings put failing persistently: 5 tries, logged once",
+          calls.count("put secure accessibility_display_inversion_enabled 1") == 5
+          and out.count("accessibility: could not apply settings") == 1, (calls, out))
 
 # board.backlight (the settings) and device.conf's BACKLIGHT (root applying them) say the same; neither without a screen
 for m in sorted(os.listdir(ROOT + "/devices")):

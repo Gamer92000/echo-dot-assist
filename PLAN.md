@@ -8705,3 +8705,19 @@ setting that is there at 4-7 % of the looks, the new one at none.
       or a saved name.
 - [ ] Voice profiles with a released plugin: Speaker ID 0.4.0, the newest listed, has no `enroll_N`.
 - [ ] Not tried on an Echo.
+
+## Echo Show accessibility settings (2027-01-01, issue #266)
+
+- [x] Four Android display accessibility settings on Echo Shows (`board.backlight` / `BACKLIGHT=1`: `athena`, `checkers`,
+      `cronos`, `crown`): `android_font_scale` (`system font_scale`: `0.85`/`1.0`/`1.15`/`1.3`),
+      `android_color_correction` (`secure accessibility_display_daltonizer` `0`/`11`/`12`/`13` + `_enabled`),
+      `android_color_inversion` (`secure accessibility_display_inversion_enabled`), and
+      `android_high_contrast_text` (`secure high_text_contrast_enabled`).
+- [x] Exposed in `settings.c`, ESPHome config entities (`proto_esphome.c`), and the settings page (**Screen › Accessibility**).
+      Root's `main.sh` `backlight` loop (`a11y_tick`) validates values from `state/config`, checks `settings_system.xml` /
+      `settings_secure.xml` before calling Java `settings` (zero calls on defaults), retries up to 5 times (and on
+      `state/accessibility-request`), and records original values once in `alexa-settings` for `alexa-on.sh`.
+- [x] Live verification on Echo Show 8 2nd gen (`athena`, 2027-01-01): all four settings applied live from the settings
+      page (**Screen › Accessibility**) and synced in real time to their Home Assistant entities (tested `Large`/`Largest`/
+      `Default`, `Grayscale`/`Protanomaly`/`Deuteranomaly`/`Tritanomaly`/`Off`, color inversion on/off, high contrast text
+      on/off).

@@ -20,6 +20,7 @@ home app, music, the clock, words and timers, brightness, and Music Assistant on
 - [Clock when idle](#clock-when-idle)
 - [Motion and the screen](#motion-and-the-screen)
 - [Brightness](#brightness)
+- [Accessibility](#accessibility)
 - [Words and timers](#words-and-timers)
 - [Music Assistant on the screen](#music-assistant-on-the-screen)
 - [When something goes wrong](#when-something-goes-wrong)
@@ -45,6 +46,7 @@ Assistant is on the **Music & Bluetooth** page). Its cards:
 | (first card, no title) | **Home app**, **Music on the screen while it plays**, **Light band** |
 | **When idle** | **Screen sleeps after**, **Clock when idle**, **Date language**, and the two motion switches |
 | **Brightness** (on the Echo Show 8 2nd gen: **Brightness and colour**) | **Adaptive brightness**, **Screen brightness**, **Adaptive brightness adjustment**, and **Adaptive colour** where there is one |
+| **Accessibility** | **Android font size**, **Android color correction**, **Android color inversion**, **Android high contrast text** |
 | **Words and timers** | **Speech on screen**, **Speech stays for**, **Timers on screen** |
 
 ## The face
@@ -197,6 +199,19 @@ warms the screen's white with the room's light, which can turn a dashboard yello
 - It is hidden while the display service is unavailable.
 - Amazon switches it off by itself while a video plays, and back on after.
 - Going back to stock Alexa restores the original setting.
+
+## Accessibility
+
+**Screen › Accessibility** controls Android's display accessibility settings on Echo Shows, applying live within a few
+seconds. Home Assistant has the same four settings as configuration entities. Going back to stock Alexa restores
+whatever Android had before the first change.
+
+| Setting | What it does | Default |
+|---|---|---|
+| **Android font size** | Android's text size across apps and WebView dashboards (`Small` 85 %, `Default` 100 %, `Large` 115 %, `Largest` 130 %) | Default |
+| **Android color correction** | Screen-wide colour correction for colour blindness: `Off`, `Grayscale`, `Protanomaly (red-green)`, `Deuteranomaly (red-green)`, `Tritanomaly (blue-yellow)` | Off |
+| **Android color inversion** | Inverts every colour on the screen (including images and dark themes) | off |
+| **Android high contrast text** | Draws Android's text with a contrasting outline (web pages that render their own text keep theirs) | off |
 
 ## Words and timers
 
